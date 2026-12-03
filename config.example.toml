@@ -1,0 +1,14 @@
+# Impostare la frequenza della radio in Hz prima di avviare listen.
+# frequency_hz = ...
+rtl_device = 0
+gain_db = 0
+ppm = 0
+auto_ppm = true
+decoder = "dsd-neo"
+raw_dir = "~/RescueTrack/data/raw"
+gpx_dir = "~/RescueTrack/data"
+
+# URL di partenza per l’Anagrafica mappe. Abilitare il download nella console
+# solo dopo aver verificato che il gestore lo consenta.
+# [offline_tile_urls]
+# OpenStreetMap = "https://mappe.example.org/osm/{z}/{x}/{y}.png"

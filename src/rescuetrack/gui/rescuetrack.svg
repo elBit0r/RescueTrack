@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 128 128">
+  <title>RescueTrack</title>
+  <defs>
+    <linearGradient id="background" x2="1" y2="1">
+      <stop stop-color="#203b50"/>
+      <stop offset="1" stop-color="#0b1c2b"/>
+    </linearGradient>
+    <linearGradient id="pin" x2="0" y2="1">
+      <stop stop-color="#7ff5dc"/>
+      <stop offset="1" stop-color="#36c8b5"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="27" fill="url(#background)"/>
+  <g fill="none" stroke="#52d9c6" stroke-width="4" stroke-linecap="round">
+    <path d="M29 36a36 36 0 0 0 0 39m70-39a36 36 0 0 1 0 39"/>
+  </g>
+  <path d="M64 26a29 29 0 0 0-29 29c0 17 20 38 29 48 9-10 29-31 29-48a29 29 0 0 0-29-29Z" fill="url(#pin)"/>
+  <path d="M64 43v24M52 55h24" stroke="#102b3b" stroke-width="8" stroke-linecap="round"/>
+</svg>
