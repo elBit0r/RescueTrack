@@ -1,0 +1,27 @@
+"""Vector symbols used by the web console."""
+
+SYMBOLS = {
+    "Radio": '<rect x="7" y="7" width="10" height="14" rx="2"/><path d="M10 7V3m0 8h4m-4 4h4"/>',
+    "Squadra": '<circle cx="12" cy="7" r="3"/><path d="M5 21v-2a7 7 0 0 1 14 0v2Z"/>',
+    "Veicolo": '<path d="M4 17v-3l3-5h10l3 5v3ZM6 17v3m12-3v3M4 14h16"/>',
+    "Base": '<path d="M12 5v15M6 20h12M7 10a6 6 0 0 1 10 0M4 7a10 10 0 0 1 16 0"/>',
+    "Ripetitore": '<path d="m8 21 4-13 4 13M9 17h6M7 5a7 7 0 0 0 0 8m10-8a7 7 0 0 1 0 8"/><circle cx="12" cy="7" r="2"/>',
+    "Traccia": '<path d="m3 17 5-7 5 4 8-8"/>',
+    "Waypoint": '<path d="M12 22c-2-4-7-8-7-13a7 7 0 1 1 14 0c0 5-5 9-7 13Z"/><circle cx="12" cy="9" r="2"/>',
+    "SMS": '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="m3 8 9 6 9-6"/>',
+    "Menu": '<path d="M4 6h16M4 12h16M4 18h16"/>',
+    "Start": '<path d="m8 4 12 8-12 8Z" fill="currentColor"/>',
+    "Stop": '<rect x="6" y="6" width="12" height="12" fill="currentColor"/>',
+    "Attesa": '<path d="M12 4a8 8 0 1 1-8 8m8-3v4l3 2"/>',
+    "Errore": '<path d="M12 3 2 21h20ZM12 9v5m0 3v1"/>',
+    "Stato": '<circle cx="12" cy="12" r="7" fill="currentColor"/>',
+    "Nuovo": '<path d="M5 3h9l5 5v13H5Z M14 3v6h5"/>',
+    "Apri": '<path d="M3 19V5h7l3 3h8v3 M3 19l4-8h15l-4 8Z"/>',
+    "Salva": '<path d="M4 3h13l3 3v15H4Z M8 3v6h8V3 M8 21v-8h8v8"/>',
+    "Scarica": '<path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/>',
+    "Opzioni": '<path d="M4 6h16M4 12h16M4 18h16M8 3v6m8 0v6m-7 0v6"/>',
+    "Ricevitore": '<rect x="3" y="9" width="18" height="11" rx="2"/><path d="m6 9 10-6M6 13h7m-7 3h7"/><circle cx="17" cy="14.5" r="1.5"/>',
+    "Log": '<path d="M5 3h9l5 5v13H5Z M14 3v6h5 M8 12h8m-8 3h8m-8 3h5"/>',
+    "Cartografia": '<path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3ZM9 3v15m6-12v15"/>',
+    "Aggiungi": '<path d="M12 5v14M5 12h14"/>',
+}

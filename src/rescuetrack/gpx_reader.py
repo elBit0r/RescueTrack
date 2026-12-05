@@ -1,4 +1,3 @@
-from pathlib import Path
 import xml.etree.ElementTree as ET
 
 from .gpx_writer import GPX_NS
@@ -14,8 +13,8 @@ def parse_coordinates(latitude, longitude):
     return lat, lon
 
 
-def read_tracks(path: Path):
-    root = ET.parse(path).getroot()
+def read_overlay(source):
+    root = ET.parse(source).getroot()
     namespace, _, name = root.tag.rpartition("}")
     if name != "gpx" or namespace not in ("", "{" + GPX_NS, "{http://www.topografix.com/GPX/1/0"):
         raise ValueError("Il file selezionato non è un documento GPX.")
@@ -30,6 +29,8 @@ def read_tracks(path: Path):
                       for point in parent.findall(point_tag)]
             if points:
                 segments.append(points)
-    if not segments:
-        raise ValueError("Il file GPX non contiene punti di traccia o di rotta.")
-    return segments
+    waypoints = [parse_coordinates(point.get("lat"), point.get("lon"))
+                 for point in root.findall(f"{prefix}wpt")]
+    if not segments and not waypoints:
+        raise ValueError("Il file GPX non contiene tracce, rotte o waypoint.")
+    return segments, waypoints

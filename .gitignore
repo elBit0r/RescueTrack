@@ -5,3 +5,7 @@ build/
 /config.toml
 /data/
 /.idea/
+*.web.json
+
+*.tls/
+*.tls.lock

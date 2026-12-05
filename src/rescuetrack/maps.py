@@ -3,10 +3,6 @@ from hashlib import sha256
 from urllib.parse import urlsplit
 
 
-class PublicOSMOfflineError(ValueError):
-    pass
-
-
 def public_osm(url):
     host = (urlsplit(url).hostname or "").lower().rstrip(".")
     return host == "tile.openstreetmap.org" or host.endswith(".tile.openstreetmap.org")
@@ -35,7 +31,6 @@ class MapSource:
     attribution_url: str
     offline_url: str = ""
     authorized: bool = False
-    public_osm_test_confirmed: bool = False
 
     @property
     def download_url(self):
@@ -56,9 +51,8 @@ class MapSource:
                 raise ValueError("Il link di attribuzione deve essere un URL HTTPS.")
         if self.offline_url:
             validate_tile_url(self.offline_url)
-        if (self.authorized and not self.public_osm_test_confirmed
-                and public_osm(validate_tile_url(self.download_url))):
-            raise PublicOSMOfflineError(
+        if self.authorized and public_osm(validate_tile_url(self.download_url)):
+            raise ValueError(
                 "Il server pubblico OpenStreetMap vieta il download offline. "
                 "Inserire l’URL di una fonte OpenStreetMap autorizzata."
             )

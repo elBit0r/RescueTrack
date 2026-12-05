@@ -7,25 +7,40 @@
 - Una prova su canale diretto con RTL-SDR Blog V4 e DSD-neo 2.13.0 ha prodotto cinque rapporti per una radio, tra cui un rapporto GPS incorporato nella voce e quattro messaggi NMEA/LOCN. Il guadagno richiesto era 9 dB (8,7 dB effettivi), dopo avvisi di saturazione con il guadagno automatico. L’operatore ha confermato il confronto di ID e coordinate con SDRTrunk.
 - Una prova successiva ha prodotto rapporti per due radio. I file di archivio sono stati verificati con lo schema GPX 1.1.
 
-## Task 2 — Console operativa e cartografia
+## Requisiti della distribuzione web
 
-**In corso.** L’operatore ha confermato la visualizzazione in mappa di una posizione ricevuta da una radio reale.
+- Un pacchetto `rescuetrack` per ciascuna distribuzione obiettivo, Debian 13 e Ubuntu 26.04. L’installazione funziona su un host senza display.
+- `rescuetrack --setup` guida la configurazione di bind IPv4/IPv6, porta e password. Protegge l’input della password e la richiede per il bind non locale.
+- `rescuetrack` avvia il server in primo piano. `sudo rescuetrack --setup` permette di avviare il servizio con account dedicato e abilitarlo al boot, oppure mantenerlo in modalità manuale.
+- Cataloghi CSV, sessioni, acquisizione, log delle comunicazioni, esportazioni GPX e cartografia sono accessibili dalla console web. Restano disponibili i sottocomandi `devices` e `import-log`.
+- La console usa HTTPS. Il setup genera un certificato autofirmato quando il TOML non indica una coppia di file PEM.
+- Il setup installa DSD-neo da terminale o seleziona un decoder locale per lo stesso account che esegue il server.
 
-- [x] Unificare l’avvio in `rescuetrack`. La console si apre per impostazione predefinita e gestisce l’ascolto live. I sottocomandi `devices` e `import-log` restano disponibili per diagnosi e conversione.
-- [x] Mostrare marker per ID, tracce, waypoint e un popup con ora e anzianità dell’ultima posizione. Attenuare il marker oltre la soglia configurabile.
-- [x] Salvare automaticamente le posizioni della sessione attiva e ripristinarle al riavvio. Salvare e riaprire copie `.rtsession`.
-- [x] Caricare lo storico GPX come livello della mappa ed esportare traccia e waypoint di un operatore dalla sessione.
-- [x] Configurare il decoder dalla console e importare o esportare anagrafica radio e canali in CSV.
-- [x] Filtrare ed esportare il log delle comunicazioni, consultare il log del decoder in tempo reale e mostrare gli SMS DMR Short Data UTF-16LE riconosciuti. Gli SMS con coordinate valide e univoche generano waypoint.
-- [x] Gestire più fonti cartografiche, salvare i tasselli della vista da zoom 12 e riusare i tasselli locali. La modalità **Solo mappe locali** disattiva nel codice il recupero dei tasselli mancanti dal provider.
+## Roadmap
 
+### 1. Distribuzione e accettazione
 
+- [x] Rimuovere il frontend Qt, spostare gli asset usati dal browser e unificare entry point e pacchetto.
+- [x] Integrare il setup interattivo e l’unità systemd con avvio su richiesta e abilitazione al boot.
+- [x] Integrare nel setup da terminale il download verificato di DSD-neo e la selezione di un eseguibile locale.
+- [x] Abilitare HTTPS e verificare su loopback con TOML temporanei il setup e il riuso dell’autofirmato, l’apertura della console in Chromium e l’autenticazione con un certificato firmato da una CA di prova.
+- [x] Costruire il pacchetto via SSH con `build_raspbian.sh` e provarlo su Raspberry Pi 4 con Raspberry Pi OS 13 ARM64. APT ha installato `0.1.0-5~rpi13u1`, systemd ha avviato la console con l’account `_rescuetrack` e le risorse HTTP hanno risposto su loopback. Il servizio è stato fermato a fine prova e l’avvio al boot è rimasto disabilitato.
+- [ ] Installare su VM pulite Debian 13 e Ubuntu 26.04. Verificare setup, accesso con password, avvio manuale, stop, riavvio automatico dopo reboot, passaggio da servizio a manuale e aggiornamento dal pacchetto precedente con dati esistenti.
+- [ ] Provare DSD-neo e RTL-SDR con l’account di servizio, incluse le regole udev e la chiusura dell’acquisizione allo stop del servizio.
 
-## Attività e verifiche aperte
+### 2. Funzioni operative nel browser
 
-- [ ] Provare separatamente la ricezione GPS via ripetitore. Annotare frequenza di uscita, color code, slot ed esito per PTT e invio periodico.
-- [ ] Rendere sempre visibili l’ora dell’ultima posizione e l’età del dato. Sono consultabili nel popup del marker.
-- [ ] Verificare in Qt/Leaflet il caricamento di un’area scaricata dopo il riavvio, con la rete disconnessa, e la resa dei GPX importati. Il gestore Qt ha già letto i due GPX della prova e passato le tracce alla mappa.
-- [ ] Verificare a livello di rete l’assenza di richieste cartografiche esterne con **Solo mappe locali**, anche in presenza di tasselli mancanti.
+- [x] Gestire ricezione, frequenza, canali e anagrafica CSV, sessioni, marker e waypoint, filtri ed esportazioni CSV e GPX.
+- [x] Aggiungere le impostazioni del ricevitore, la diagnostica e il log del decoder nel browser.
+- [x] Aggiungere caricamento dello storico GPX come livello mappa e gestione dei provider cartografici nel browser.
+- [x] Rendere visibili ora e anzianità dell’ultima posizione anche nell’elenco radio.
+- [x] Rendere la console installabile da Chrome con l’icona RescueTrack e l’apertura in una finestra dedicata. Chromium ha verificato il manifest e i criteri di installabilità su HTTPS con autenticazione e configurazione temporanea.
+- [x] Verificare il riuso delle mappe offline dopo il riavvio e l’assenza di richieste esterne con **Solo mappe locali**, anche quando mancano tasselli.
 
-Per le prove radio, confrontare ID e coordinate con SDRTrunk, tenendo conto dell’arrotondamento del log, e controllare il GPX prodotto. Con un solo ricevitore, ripetere la trasmissione a radio ferma dopo aver cambiato decoder.
+La prova nel browser ha usato un TOML temporaneo, un decoder simulato, un GPX sintetico e un provider di tasselli su loopback. Dopo il riavvio del server, la vista offline ha riutilizzato i tasselli salvati. Fuori dalla zona scaricata, il browser ha segnalato i tasselli mancanti e non ha effettuato richieste esterne. Il provider simulato non ha ricevuto richieste durante la prova in modalità locale.
+
+### 3. Prove radio
+
+- [x] Verificata la ricezione delle posizioni GPS via ripetitore.
+- [ ] Annotare frequenza di uscita, color code, slot e modalità di invio della prova via ripetitore. Verificare separatamente l’invio periodico.
+- [ ] Ripetere i flussi operativi nel browser con decoder reale e confrontare ID e coordinate con SDRTrunk. Controllare il GPX prodotto. Con un solo ricevitore, ripetere la trasmissione a radio ferma dopo aver cambiato decoder.

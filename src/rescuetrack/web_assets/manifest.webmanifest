@@ -1,0 +1,15 @@
+{
+  "id": "/",
+  "name": "RescueTrack",
+  "short_name": "RescueTrack",
+  "lang": "it",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#19232f",
+  "theme_color": "#243344",
+  "icons": [
+    { "src": "/rescuetrack-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/rescuetrack.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

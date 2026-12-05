@@ -11,6 +11,7 @@ class Position:
     received_at_utc: datetime
     gps_time_utc: datetime | None = None
     sms_text: str | None = None
+    embedded_gps: bool = False
 
     @property
     def track_time(self) -> datetime:
@@ -25,7 +26,6 @@ class Communication:
     data: str
     position: Position | None = None
     source_log: str | None = None
-    packet: bytes | None = None
     speed_kmh: Decimal | None = None
     heading: Decimal | None = None
     altitude: Decimal | None = None

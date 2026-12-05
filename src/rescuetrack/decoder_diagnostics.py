@@ -1,5 +1,5 @@
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
 import re
 from typing import BinaryIO, Callable
@@ -18,10 +18,16 @@ ANSI_COLOR = re.compile(r"\x1b\[[0-9;]*m")
 
 
 class DsdNeoDiagnostics:
-    def __init__(self, stream: BinaryIO, report_limit: int | None = 256):
+    def __init__(self, stream: BinaryIO, report_limit: int | None = 256, *,
+                 started_at: datetime | None = None, log_modified_at: datetime | None = None):
         self.stream = stream
         self.ready = False
+        self.rtl_open_failed = False
         self.sync_time = None
+        self.sync_received = None
+        self.started_at = started_at
+        self.log_modified_at = log_modified_at
+        self.previous_sync = None
         self.locn_reports = {}
         self.report_limit = report_limit
         self.sms = ShortDataSms()
@@ -36,13 +42,18 @@ class DsdNeoDiagnostics:
             line = ANSI_COLOR.sub("", raw.decode("utf-8", errors="replace")).rstrip()
             if "RTL async read..." in line:
                 self.ready = True
+            if ("Failed to open rtlsdr device" in line
+                    or ("RTL device index" in line and "out of range" in line)):
+                self.rtl_open_failed = True
             if match := SYNC.match(line):
                 self.sync_time = match[1]
+                self.sync_received = self.resolve_sync_time()
                 continue
-            if event := self.sms.feed(line, self.sync_time):
+            if event := self.sms.feed(line, self.sync_received):
                 notify(event)
             if line == "Sync: no sync":
                 self.sync_time = None
+                self.sync_received = None
             if match := LOCN.fullmatch(line):
                 self._record_locn(match)
             if match := RF_PEAK.match(line):
@@ -50,6 +61,25 @@ class DsdNeoDiagnostics:
                     None, datetime.now(UTC), "Livello RF",
                     f"Picco del ricevitore ({match[1]})", source_log=line, signal_dbfs=float(match[2]),
                 ))
+
+    def resolve_sync_time(self):
+        try:
+            clock = time.fromisoformat(self.sync_time)
+        except ValueError:
+            return None
+        reference = self.previous_sync or self.started_at or self.log_modified_at or datetime.now(UTC)
+        stamp = datetime.combine(reference.date(), clock, UTC)
+        if self.previous_sync:
+            if stamp < reference - timedelta(hours=12):
+                stamp += timedelta(days=1)
+        elif self.started_at:
+            if stamp < reference.replace(microsecond=0):
+                stamp += timedelta(days=1)
+        elif stamp > reference + timedelta(hours=12):
+            stamp -= timedelta(days=1)
+        if self.started_at or self.log_modified_at:
+            self.previous_sync = stamp
+        return stamp
 
     def _record_locn(self, match: re.Match[str]) -> None:
         if self.sync_time is None:

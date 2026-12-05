@@ -3,7 +3,6 @@ from io import BytesIO
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Event
 import unittest
 from unittest.mock import patch
 
@@ -22,9 +21,8 @@ class DecoderInstallTests(unittest.TestCase):
             patch("rescuetrack.decoder_install.urlopen") as download,
         ):
             directory = Path(folder)
-            cancel = Event()
             download.return_value = BytesIO(image)
-            path = install_decoder(directory, cancel, lambda _: None)
+            path = install_decoder(directory)
             self.assertEqual(path.read_bytes(), image)
             if os.name == "posix":
                 self.assertEqual(path.stat().st_mode & 0o777, 0o700)
@@ -35,13 +33,15 @@ class DecoderInstallTests(unittest.TestCase):
 
             download.return_value = BytesIO(b"corrupted download")
             with self.assertRaisesRegex(ValueError, "SHA-256"):
-                install_decoder(directory, cancel, lambda _: None)
+                install_decoder(directory)
             self.assertEqual(path.read_bytes(), image)
             self.assertEqual(list(directory.iterdir()), [path])
 
             download.return_value = BytesIO(image)
-            with self.assertRaises(InterruptedError):
-                install_decoder(directory, cancel, lambda _: cancel.set())
+            with patch.object(download.return_value, "read", side_effect=[image, KeyboardInterrupt]):
+                with self.assertRaises(KeyboardInterrupt):
+                    install_decoder(directory)
+            self.assertEqual(path.read_bytes(), image)
             self.assertEqual(list(directory.iterdir()), [path])
 
     @unittest.skipUnless(os.name == "posix", "Verifica dell’AppImage Linux")

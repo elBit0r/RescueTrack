@@ -14,7 +14,10 @@ from .xml_text import xml_text
 
 
 GPX_NS = "http://www.topografix.com/GPX/1/1"
+EXT_NS = "urn:rescuetrack:gpx:1"
+EMBEDDED_GPS = f"{{{EXT_NS}}}embedded-gps"
 ET.register_namespace("", GPX_NS)
+ET.register_namespace("rt", EXT_NS)
 
 
 def tag(name: str) -> str:
@@ -41,23 +44,30 @@ def archive(directory: Path, positions: Iterable[Position]) -> tuple[int, int]:
     with file_lock(directory / ".archive.lock"):
         for radio_id, group in grouped.items():
             path, root, segment, copy_legacy = _load_archive(directory, radio_id)
-            seen = {_point_key(point) for point in segment}
+            seen = {_point_key(point): point for point in segment}
             changed = False
             for position in group:
                 # GPX 1.1 uses -180 for the antimeridian and excludes +180.
                 longitude = Decimal(-180) if position.longitude == 180 else position.longitude
                 key = (position.track_time, position.latitude, longitude)
-                if key in seen:
+                point = seen.get(key)
+                if point is not None:
                     duplicates += 1
-                    continue
-                seen.add(key)
-                point = ET.SubElement(segment, tag("trkpt"), {
-                    "lat": format(position.latitude, "f"),
-                    "lon": format(longitude, "f"),
-                })
-                ET.SubElement(point, tag("time")).text = position.track_time.astimezone(UTC).isoformat().replace("+00:00", "Z")
-                changed = True
-                added += 1
+                else:
+                    point = ET.SubElement(segment, tag("trkpt"), {
+                        "lat": format(position.latitude, "f"),
+                        "lon": format(longitude, "f"),
+                    })
+                    ET.SubElement(point, tag("time")).text = position.track_time.astimezone(UTC).isoformat().replace("+00:00", "Z")
+                    seen[key] = point
+                    changed = True
+                    added += 1
+                if position.embedded_gps and not _is_embedded_gps(point):
+                    extensions = point.find(tag("extensions"))
+                    if extensions is None:
+                        extensions = ET.SubElement(point, tag("extensions"))
+                    ET.SubElement(extensions, EMBEDDED_GPS)
+                    changed = True
             if changed:
                 segment[:] = sorted(segment, key=_point_key)
             if changed or copy_legacy:
@@ -88,6 +98,10 @@ def _point_key(point: ET.Element) -> tuple[datetime, Decimal, Decimal]:
     if point.tag != tag("trkpt") or stamp.tzinfo is None:
         raise ValueError("Punto GPX privo di un orario con fuso")
     return stamp, Decimal(point.attrib["lat"]), Decimal(point.attrib["lon"])
+
+
+def _is_embedded_gps(point: ET.Element) -> bool:
+    return point.find(f"{tag('extensions')}/{EMBEDDED_GPS}") is not None
 
 
 def _save(path: Path, root: ET.Element) -> None:
@@ -148,7 +162,8 @@ def archive_waypoints(directory: Path, positions: Iterable[Position], *,
                     keys.add(key)
                     changed = True
             if obsolete[radio_id]:
-                retained = [point for point in segment if _point_key(point) not in obsolete[radio_id]]
+                retained = [point for point in segment
+                            if _is_embedded_gps(point) or _point_key(point) not in obsolete[radio_id]]
                 if len(retained) != len(segment):
                     segment[:] = retained
                     changed = True

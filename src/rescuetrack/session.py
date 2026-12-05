@@ -13,7 +13,7 @@ from .models import Communication, Position
 from .tracking import point_key
 
 
-SESSION_VERSION = 3
+SESSION_VERSION = 4
 ACTIVE_NAME = "session-active.sqlite3"
 CREATE_POINTS = """
 CREATE TABLE points (
@@ -28,14 +28,19 @@ CREATE TABLE points (
     heading TEXT,
     altitude TEXT,
     sms_text TEXT,
+    embedded_gps INTEGER NOT NULL DEFAULT 0,
     UNIQUE (radio, waypoint, track_time, latitude, longitude)
 )
 """
 SELECT_POINTS = """
 SELECT radio, waypoint, track_time, latitude, longitude, received, gps_time,
-       speed, heading, altitude, {sms_text} FROM points ORDER BY rowid
+       speed, heading, altitude, {sms_text}, {embedded_gps} FROM points ORDER BY rowid
 """
-INSERT_POINT = "INSERT INTO points VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING"
+INSERT_POINT = """
+INSERT INTO points VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT (radio, waypoint, track_time, latitude, longitude) DO UPDATE SET embedded_gps = 1
+WHERE excluded.embedded_gps = 1 AND points.embedded_gps = 0
+"""
 CREATE_CAPTURES = """
 CREATE TABLE captures (
     position_log TEXT PRIMARY KEY NOT NULL,
@@ -90,11 +95,12 @@ def decimal_text(value):
 
 def load_points(database):
     version = database.execute("PRAGMA user_version").fetchone()[0]
-    if version not in (1, 2, SESSION_VERSION):
+    if version not in (1, 2, 3, SESSION_VERSION):
         raise ValueError("Formato della sessione non riconosciuto.")
     events = []
-    query = SELECT_POINTS.format(sms_text="NULL" if version == 1 else "sms_text")
-    for radio, waypoint, _, lat, lon, received, gps, speed, heading, altitude, sms in database.execute(query):
+    query = SELECT_POINTS.format(sms_text="NULL" if version == 1 else "sms_text",
+                                 embedded_gps="embedded_gps" if version >= 4 else "0")
+    for radio, waypoint, _, lat, lon, received, gps, speed, heading, altitude, sms, embedded in database.execute(query):
         latitude, longitude = Decimal(lat), Decimal(lon)
         received_at = datetime.fromisoformat(received)
         gps_time = datetime.fromisoformat(gps) if gps else None
@@ -102,9 +108,9 @@ def load_points(database):
                 and latitude.is_finite() and -90 <= latitude <= 90
                 and longitude.is_finite() and -180 <= longitude <= 180
                 and received_at.utcoffset() is not None
-                and (gps_time is None or gps_time.utcoffset() is not None)):
+                and (gps_time is None or gps_time.utcoffset() is not None) and embedded in (0, 1)):
             raise ValueError("La sessione contiene un punto GPS non valido.")
-        point = Position(radio, latitude, longitude, received_at, gps_time, sms)
+        point = Position(radio, latitude, longitude, received_at, gps_time, sms, embedded_gps=bool(embedded))
         events.append(Communication(
             radio, received_at, "SMS" if sms else "GPS", sms or "Sessione di tracciamento", position=point,
             waypoint=bool(waypoint), speed_kmh=Decimal(speed) if speed is not None else None,
@@ -122,6 +128,7 @@ def point_values(event):
         decimal_text(longitude), utc_text(point.received_at_utc),
         utc_text(point.gps_time_utc) if point.gps_time_utc is not None else None,
         decimal_text(event.speed_kmh), decimal_text(event.heading), decimal_text(event.altitude), point.sms_text,
+        int(point.embedded_gps),
     )
 
 
@@ -161,13 +168,17 @@ class CaptureJournal:
                 (offset, str(path), offset),
             )
 
+    def record_point(self, event: Communication) -> bool:
+        with self.database:
+            return bool(self.database.execute(INSERT_POINT, point_values(event)).rowcount)
+
     def reconcile_locn(self, event: Communication) -> bool:
         values = point_values(event)
         radio, _, _, latitude, longitude, received, *_ = values
         with self.database:
             removed = self.database.execute(
                 "DELETE FROM points WHERE radio = ? AND waypoint = 0 AND track_time = ? "
-                "AND latitude = ? AND longitude = ? AND received = ? AND gps_time IS NULL",
+                "AND latitude = ? AND longitude = ? AND received = ? AND gps_time IS NULL AND embedded_gps = 0",
                 (radio, received, latitude, longitude, received),
             )
             if removed.rowcount:
@@ -188,10 +199,13 @@ class TrackingSession:
                 database.execute(CREATE_POINTS)
             elif version == 1:
                 database.execute("ALTER TABLE points ADD COLUMN sms_text TEXT")
-            elif version not in (2, SESSION_VERSION):
+            elif version not in (2, 3, SESSION_VERSION):
                 raise ValueError("Versione della sessione attiva non supportata.")
-            if version != SESSION_VERSION:
+            if version < 3:
                 database.execute(CREATE_CAPTURES)
+            if 0 < version < 4:
+                database.execute("ALTER TABLE points ADD COLUMN embedded_gps INTEGER NOT NULL DEFAULT 0")
+            if version != SESSION_VERSION:
                 database.execute(f"PRAGMA user_version = {SESSION_VERSION}")
 
     @contextmanager
@@ -201,8 +215,7 @@ class TrackingSession:
             yield database
 
     def append(self, database, event):
-        with database:
-            database.execute(INSERT_POINT, point_values(event))
+        CaptureJournal(database).record_point(event)
 
     def events(self):
         with self.connect() as database:
@@ -218,6 +231,7 @@ class TrackingSession:
         if source.resolve() == self.path.resolve() or source.name == ACTIVE_NAME:
             raise ValueError("Selezionare un file di sessione salvato.")
         with closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as database:
+            database.execute("PRAGMA trusted_schema = OFF")
             return load_points(database)
 
     def save(self, destination: Path):

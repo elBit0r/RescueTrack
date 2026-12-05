@@ -1,12 +1,14 @@
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
 from zoneinfo import ZoneInfo
 
+from rescuetrack.__main__ import main
 from rescuetrack.config import Config
 from rescuetrack.decoder_adapter import DsdNeoAdapter
 from rescuetrack.gpx_writer import archive, tag
@@ -17,6 +19,15 @@ FIXTURE = Path(__file__).parent / "fixtures" / "dsd-neo-positions.tsv"
 
 
 class PositionArchiveTests(unittest.TestCase):
+    def test_cli_import_uses_default_output_for_missing_alternate_config(self):
+        with TemporaryDirectory() as folder:
+            config = Path(folder) / "profile.toml"
+            with patch.object(sys, "argv", ["rescuetrack", "--config", str(config), "import-log", str(FIXTURE)]), \
+                    self.assertLogs(level="INFO"):
+                self.assertEqual(main(), 0)
+            self.assertTrue((config.parent / "data/gpx/123456/123456.gpx").is_file())
+            self.assertFalse(config.exists())
+
     def test_import_and_restart(self):
         with TemporaryDirectory() as temp:
             output = Path(temp)

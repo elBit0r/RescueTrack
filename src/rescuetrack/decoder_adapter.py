@@ -50,7 +50,8 @@ class DsdNeoAdapter:
         date, time, source, lat, lon, speed, heading = (field.strip() for field in fields)
         if not re.fullmatch(r"[0-9]{1,8}", source) or not 0 <= int(source) <= 0xFFFFFF:
             raise ValueError("ID radio DMR non valido")
-        if re.fullmatch(r"[0-9]{8}", date) and re.fullmatch(r"[0-9]{6}", time):
+        embedded_gps = bool(re.fullmatch(r"[0-9]{8}", date) and re.fullmatch(r"[0-9]{6}", time))
+        if embedded_gps:
             stamp = datetime.strptime(f"{date} {time}", "%Y%m%d %H%M%S")
         else:
             stamp = datetime.strptime(date.replace("/", "-") + " " + time, "%Y-%m-%d %H:%M:%S")
@@ -70,7 +71,7 @@ class DsdNeoAdapter:
             course = self._number(heading, 0, 360)
         except ValueError as error:
             return Communication(radio_id, received, "GPS non valido", str(error), source_log=line)
-        position = Position(radio_id, latitude, longitude, received) if radio_id else None
+        position = Position(radio_id, latitude, longitude, received, embedded_gps=embedded_gps) if radio_id else None
         fields = ["GPS"]
         if radio_id is None:
             fields.append("ID assente")
@@ -80,7 +81,7 @@ class DsdNeoAdapter:
             fields.append(f"Direzione {course}°")
         return Communication(
             radio_id, received, "GPS", " · ".join(fields), position=position,
-            source_log=line, speed_kmh=velocity or None, heading=course or None,
+            source_log=line, speed_kmh=velocity, heading=course,
             anonymous_coordinates=(latitude, longitude) if radio_id is None else None,
         )
 

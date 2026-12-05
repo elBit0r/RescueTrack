@@ -14,28 +14,19 @@ def point_key(point: Position):
 class Operator:
     track: list[Position] = field(default_factory=list)
     waypoints: list[Position] = field(default_factory=list)
-    latest: Communication | None = None
     track_keys: set = field(default_factory=set)
     waypoint_keys: set = field(default_factory=set)
 
     def update(self, event: Communication):
-        """Return the index of a new point, and whether the last fix changed."""
         point = event.position
         if point is None:
-            return None, False
+            return
         key = point_key(point)
-        if event.waypoint:
-            if key in self.waypoint_keys:
-                return None, False
+        if event.waypoint and key not in self.waypoint_keys:
             self.waypoint_keys.add(key)
             self.waypoints.append(point)
-            return len(self.waypoints) - 1, False
         if key in self.track_keys:
-            return None, False
+            return
         self.track_keys.add(key)
         index = bisect_right(self.track, key, key=point_key)
         self.track.insert(index, point)
-        latest = index == len(self.track) - 1
-        if latest:
-            self.latest = event
-        return index, latest

@@ -1,0 +1,10 @@
+# Settings for the rescuetrack systemd service.
+# Relative paths are resolved inside /var/lib/rescuetrack.
+# frequency_hz = 433450000
+decoder = "dsd-neo"
+rtl_device = 0
+
+# HTTPS è sempre attivo. Imposta entrambi i percorsi per usare i tuoi file PEM.
+# tls_cert_file = "certificati/fullchain.pem"
+# tls_key_file = "certificati/privkey.pem"
+# web_hostname = "rescuetrack.example.org"

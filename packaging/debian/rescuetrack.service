@@ -1,0 +1,23 @@
+[Unit]
+Description=RescueTrack Web Console
+After=network.target
+
+[Service]
+Type=notify
+User=_rescuetrack
+Group=_rescuetrack
+StateDirectory=rescuetrack
+StateDirectoryMode=0750
+WorkingDirectory=/var/lib/rescuetrack
+UMask=0077
+ExecStartPre=/bin/sh -c 'test -e config.toml || /usr/bin/install -m 0600 /usr/share/rescuetrack/config.toml config.toml'
+ExecStart=/usr/bin/rescuetrack --config /var/lib/rescuetrack/config.toml
+SuccessExitStatus=130
+Restart=on-failure
+KillMode=mixed
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,26 @@
+#!/bin/sh
+set -e
+
+if [ "${1:-}" = configure ]; then
+    adduser --system --group --home /var/lib/rescuetrack --no-create-home \
+        --shell /usr/sbin/nologin _rescuetrack
+
+    if ! getent group plugdev >/dev/null; then
+        addgroup --system plugdev
+    fi
+    usermod -aG plugdev _rescuetrack
+
+    install -d -m 0750 -o _rescuetrack -g _rescuetrack /var/lib/rescuetrack
+
+    if [ -S /run/udev/control ] && command -v udevadm >/dev/null; then
+        udevadm control --reload-rules || true
+    fi
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload || true
+    fi
+
+    if [ -z "${2:-}" ]; then
+        printf '\nPer il primo avvio, configura RescueTrack con il comando:\n\n  sudo rescuetrack --setup\n\n'
+        printf 'Se la chiavetta RTL-SDR è già collegata, scollegala e ricollegala prima del setup.\n\n'
+    fi
+fi

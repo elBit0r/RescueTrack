@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
 from pathlib import Path
+import re
 import tomllib
 from urllib.parse import urlsplit
 
@@ -33,6 +34,24 @@ def initialize_storage(config_path: Path) -> None:
             pass
 
 
+RECEIVER_RANGES = {
+    "rtl_device": (0, 2**31 - 1),
+    "gain_db": (0, 49),
+    "ppm": (-(2**31), 2**31 - 1),
+}
+RECEIVER_FIELDS = (*RECEIVER_RANGES, "auto_ppm")
+
+
+def validate_receiver(values):
+    for key, (low, high) in RECEIVER_RANGES.items():
+        value = values.get(key)
+        if type(value) is not int or not low <= value <= high:
+            raise ValueError(f"{key} deve essere un intero tra {low} e {high}")
+    if type(values.get("auto_ppm")) is not bool:
+        raise ValueError("auto_ppm deve essere true o false")
+    return {key: values[key] for key in RECEIVER_FIELDS}
+
+
 @dataclass(frozen=True)
 class Config:
     raw_dir: Path
@@ -44,6 +63,9 @@ class Config:
     decoder: str = "dsd-neo"
     auto_ppm: bool = True
     offline_tile_urls: dict[str, str] = field(default_factory=dict)
+    tls_cert_file: Path | None = None
+    tls_key_file: Path | None = None
+    web_hostname: str | None = None
 
     @classmethod
     def defaults(cls, path: Path) -> "Config":
@@ -59,9 +81,23 @@ class Config:
         for key in ("raw_dir", "gpx_dir"):
             default = getattr(defaults, key)
             values[key] = (path.resolve().parent / Path(values.get(key, default)).expanduser()).resolve()
+        tls_files = ("tls_cert_file", "tls_key_file")
+        if any(key in values for key in tls_files):
+            for key in tls_files:
+                value = values.get(key)
+                if not isinstance(value, str) or not value.strip():
+                    raise ValueError("Configura tls_cert_file e tls_key_file con entrambi i percorsi PEM.")
+                values[key] = (path.resolve().parent / Path(value).expanduser()).resolve()
+        if "web_hostname" in values:
+            hostname = values["web_hostname"]
+            if not isinstance(hostname, str) or not 1 <= len(hostname) <= 253 or not all(
+                re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label)
+                for label in hostname.split(".")
+            ):
+                raise ValueError("web_hostname deve essere un nome DNS senza porta.")
+            values["web_hostname"] = hostname.lower()
         config = cls(**values)
-        if type(config.auto_ppm) is not bool:
-            raise ValueError("auto_ppm deve essere true o false")
+        validate_receiver({key: getattr(config, key) for key in RECEIVER_FIELDS})
         if not isinstance(config.offline_tile_urls, dict):
             raise ValueError("offline_tile_urls deve essere una tabella TOML")
         for provider, template in config.offline_tile_urls.items():
@@ -78,17 +114,9 @@ class Config:
                 raise ValueError(f"URL offline non valido per {provider}")
             if host == "tile.openstreetmap.org" or host.endswith(".tile.openstreetmap.org"):
                 raise ValueError("Il server pubblico OpenStreetMap non consente il download offline")
-        for key, low, high in (
-            ("frequency_hz", 1, 2**32 - 1),
-            ("rtl_device", 0, 2**31 - 1),
-            ("gain_db", 0, 49),
-            ("ppm", -(2**31), 2**31 - 1),
-        ):
-            value = getattr(config, key)
-            if value is None and key == "frequency_hz":
-                continue
-            if type(value) is not int or not low <= value <= high:
-                raise ValueError(f"{key} deve essere un intero tra {low} e {high}")
+        frequency = config.frequency_hz
+        if frequency is not None and (type(frequency) is not int or not 1 <= frequency <= 2**32 - 1):
+            raise ValueError("frequency_hz deve essere un intero tra 1 e 4294967295")
         if not isinstance(config.decoder, str) or not config.decoder.strip():
             raise ValueError("decoder deve indicare un eseguibile")
         if "/" in config.decoder or "\\" in config.decoder:

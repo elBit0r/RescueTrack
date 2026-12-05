@@ -1,8 +1,23 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if (( $# > 1 )); then
-    printf 'Uso: %s [directory-di-output]\n' "$0" >&2
+revisions=('~deb13u1' '~ubuntu26.04.1')
+architecture=amd64
+if [[ ${1:-} == --raspbian ]]; then
+    shift
+    . /etc/os-release
+    architecture=$(dpkg --print-architecture)
+    if [[ ${ID:-} != debian && ${ID:-} != raspbian ]] ||
+       [[ ${VERSION_ID:-} != 12 && ${VERSION_ID:-} != 13 ]] ||
+       [[ $architecture != arm64 && $architecture != armhf ]]; then
+        printf 'Serve Raspberry Pi OS 12 o 13 su arm64 o armhf.\n' >&2
+        exit 1
+    fi
+    revisions=("~rpi${VERSION_ID}u1")
+fi
+
+if (( $# > 1 )) || [[ ${1:-} == -* ]]; then
+    printf 'Uso: %s [--raspbian] [directory-di-output]\n' "$0" >&2
     exit 2
 fi
 
@@ -17,24 +32,21 @@ version=$(python3 -B -c 'import runpy, sys; print(runpy.run_path(sys.argv[1])["_
     "$project_dir/src/rescuetrack/version.py")
 work_dir=$(mktemp -d -- "$output_dir/.build.XXXXXXXX")
 trap 'rm -rf -- "$work_dir"' EXIT
-stage="$work_dir/package"
-python_dir="$stage/usr/lib/python3/dist-packages"
-app_dir="$python_dir/rescuetrack"
-doc_dir="$stage/usr/share/doc/rescuetrack"
+package=rescuetrack
+stage="$work_dir/$package"
+app_dir="$stage/usr/lib/python3/dist-packages/rescuetrack"
+doc_dir="$stage/usr/share/doc/$package"
+service_dir="$project_dir/packaging/debian"
 
-# Include soltanto i sorgenti e le risorse distribuite con l'applicazione.
-while IFS= read -r -d '' source; do
-    relative_path=${source#"$project_dir/src/"}
-    install -Dm644 -- "$source" "$python_dir/$relative_path"
-done < <(find "$project_dir/src/rescuetrack" -type f -name '*.py' -print0)
-install -Dm644 -- "$project_dir/src/rescuetrack/gui/rescuetrack.png" "$app_dir/gui/rescuetrack.png"
-mkdir -p -- "$app_dir/gui/map" "$doc_dir"
-install -m644 -t "$app_dir/gui/map" -- "$project_dir"/src/rescuetrack/gui/map/*
-install -m644 -t "$doc_dir" -- "$project_dir/README.md" "$project_dir/config.example.toml" "$project_dir/LICENSE"
-install -Dm644 -- "$project_dir/src/rescuetrack/gui/rescuetrack.png" \
-    "$stage/usr/share/icons/hicolor/512x512/apps/rescuetrack.png"
+mkdir -p -- "$app_dir/web_assets" "$doc_dir" "$stage/DEBIAN" "$stage/usr/bin"
+install -m644 -t "$app_dir" -- "$project_dir"/src/rescuetrack/*.py
+install -m644 -t "$app_dir/web_assets" -- "$project_dir"/src/rescuetrack/web_assets/*
+install -m644 -t "$doc_dir" -- "$project_dir"/{README.md,TASKS.md,config.example.toml,LICENSE}
+install -Dm644 -t "$doc_dir/docs/screenshots" -- "$project_dir"/docs/screenshots/{console,log}.png
+install -Dm644 -- "$service_dir/rescuetrack.service" "$stage/usr/lib/systemd/system/rescuetrack.service"
+install -Dm644 -- "$service_dir/config.toml" "$stage/usr/share/rescuetrack/config.toml"
+install -m755 -t "$stage/DEBIAN" -- "$service_dir"/{postinst,prerm,postrm}
 
-mkdir -p -- "$stage/DEBIAN" "$stage/usr/bin" "$stage/usr/share/applications"
 cat > "$stage/usr/bin/rescuetrack" <<'PYTHON'
 #!/usr/bin/python3
 from rescuetrack.__main__ import main
@@ -44,36 +56,26 @@ if __name__ == "__main__":
 PYTHON
 chmod 0755 "$stage/usr/bin/rescuetrack"
 
-cat > "$stage/usr/share/applications/rescuetrack.desktop" <<'DESKTOP'
-[Desktop Entry]
-Type=Application
-Name=RescueTrack
-Comment=DMR radio position tracking and GPX maps
-Comment[it]=Tracciamento delle posizioni radio DMR e mappe GPX
-Exec=rescuetrack
-Icon=rescuetrack
-Terminal=false
-Categories=Network;HamRadio;
-DESKTOP
-
 installed_size=$(du --apparent-size -ks "$stage/usr" | cut -f1)
-for revision in '1~deb13u1' '1~ubuntu26.04.1'; do
-    package_version="$version-$revision"
+for revision in "${revisions[@]}"; do
+    package_version="$version-3$revision"
     dpkg --validate-version "$package_version"
     cat > "$stage/DEBIAN/control" <<CONTROL
-Package: rescuetrack
+Package: $package
 Version: $package_version
 Section: hamradio
 Priority: optional
-Architecture: all
+Architecture: $architecture
 Maintainer: RescueTrack <rescuetrack@localhost>
 Installed-Size: $installed_size
-Depends: python3 (>= 3.11), python3-pyqt6 (>= 6.6), python3-pyqt6.qtsvg, python3-pyqt6.qtwebchannel, python3-pyqt6.qtwebengine (>= 6.6), ca-certificates, tzdata
+Depends: python3 (>= 3.11), ca-certificates, openssl, tzdata, adduser, passwd, init-system-helpers, util-linux, librtlsdr0
+Conflicts: rescuetrack-nox11
+Replaces: rescuetrack-nox11
 Description: DMR radio position tracking and GPX maps
  RescueTrack receives position reports from Hytera DMR radios through
  an external DSD-neo decoder and displays tracks and waypoints on a map.
 CONTROL
-    filename="rescuetrack_${package_version}_all.deb"
+    filename="${package}_${package_version}_${architecture}.deb"
     dpkg-deb --root-owner-group --build "$stage" "$work_dir/$filename"
     mv -fT -- "$work_dir/$filename" "$output_dir/$filename"
     printf '%s\n' "$output_dir/$filename"

@@ -1,0 +1,587 @@
+"""Headless operator console with an embedded HTTPS server."""
+import csv
+import io
+import json
+import os
+import socket
+import ssl
+import subprocess
+from collections import deque
+from dataclasses import asdict, replace
+from decimal import InvalidOperation
+from hmac import compare_digest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from ipaddress import ip_address
+from pathlib import Path
+from shutil import copyfileobj, which
+from sqlite3 import Error as SQLiteError
+from tempfile import TemporaryDirectory, TemporaryFile
+from threading import Event, Lock, Thread
+from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
+from xml.etree.ElementTree import ParseError
+
+from .capture import capture
+from .catalog import Catalog, Channel, Profile, validate_records
+from .communications import HEADERS, matches, values
+from .config import Config, RECEIVER_FIELDS, data_directory, initialize_storage, validate_receiver
+from .decoder_diagnostics import ANSI_COLOR
+from .file_lock import file_lock
+from .gpx_reader import read_overlay
+from .gpx_writer import export_operator
+from .models import Communication
+from .receiver import probe_devices
+from .records_csv import parse_records, render_records
+from .session import ACTIVE_NAME, TrackingSession, prepare_session_directory
+from .symbols import SYMBOLS
+from .tracking import Operator
+from .web_maps import WebMaps
+from .web_preferences import receiver_preferences, save_preferences
+from .web_settings import WebSettings, valid_password
+from .web_tls import tls_context
+
+
+ROOT = Path(__file__).parent
+CATALOG_CSV = {"channels": "canali.csv", "profiles": "anagrafica-id.csv"}
+CATALOG_BODY_LIMIT = 8 * 1024 * 1024
+GPX_BODY_LIMIT = 8 * 1024 * 1024
+DECODER_OUTPUT_LIMIT = 64 * 1024
+ASSETS = {
+    "/": (ROOT / "web_assets/index.html", "text/html"),
+    "/console.css": (ROOT / "web_assets/console.css", "text/css"),
+    "/console.js": (ROOT / "web_assets/console.js", "text/javascript"),
+    "/manifest.webmanifest": (ROOT / "web_assets/manifest.webmanifest", "application/manifest+json"),
+    "/rescuetrack-192.png": (ROOT / "web_assets/rescuetrack-192.png", "image/png"),
+    "/rescuetrack.png": (ROOT / "web_assets/rescuetrack.png", "image/png"),
+    "/leaflet.css": (ROOT / "web_assets/leaflet.css", "text/css"),
+    "/leaflet.js": (ROOT / "web_assets/leaflet.js", "text/javascript"),
+}
+
+
+def coordinates(point):
+    return [float(point.latitude), float(point.longitude)]
+
+
+def operators_for(events):
+    operators = {}
+    for event in events:
+        operators.setdefault(event.radio_id, Operator()).update(event)
+    return operators
+
+
+class Console:
+    def __init__(self, config, session, catalog, maps, preferences_path):
+        self.receiver_preferences = preferences_path
+        self.configured_frequency = config.frequency_hz
+        self.config = replace(config, **receiver_preferences(preferences_path, config))
+        self.decoder_log = max(config.raw_dir.glob("capture-*/decoder.log"),
+                               key=lambda path: path.parent.stat().st_mtime, default=None)
+        self.devices_done = Event()
+        self.devices_done.set()
+        self.session = session
+        self.catalog = catalog
+        self.maps = maps
+        self.lock = Lock()
+        self.thread = None
+        self.closing = False
+        self.stop_requested = Event()
+        self.state = "stopped"
+        self.message = ""
+        self.log = deque(maxlen=500)
+        self.instance = uuid4().hex
+        self.revision = 0
+
+    @property
+    def checking_devices(self):
+        return not self.devices_done.is_set()
+
+    def snapshot(self, revision, filters):
+        with self.lock:
+            current = f"{self.instance}-{self.revision}"
+            records = self.catalog.read()
+            profiles = {item["radio_id"]: item for item in records["profiles"]}
+            rows, kinds = self.log_rows(filters, profiles)
+            sms = {sms_id: event.radio_id for event, sms_id in self.log if sms_id}
+            frequency = self.config.frequency_hz
+            if self.thread is None and records["default_frequency"] is not None:
+                frequency = records["default_frequency"]
+            result = {
+                "state": self.state,
+                "message": self.message,
+                "frequency": frequency,
+                "log": [row for row, _ in rows],
+                "logSmsIds": [sms_id for _, sms_id in rows],
+                "sms": sms,
+                "kinds": kinds,
+                "revision": current,
+                "catalog": records,
+                "catalogRevisions": {key: self.catalog.revision(records, key) for key in CATALOG_CSV},
+                "mapJob": self.maps.status(),
+                "providers": self.maps.providers(),
+                "checkingDevices": self.checking_devices,
+            }
+            if revision != current:
+                operators = operators_for(self.session.events())
+                sms_radios = set(sms.values()) - {None, 0}
+                for radio in sorted(sms_radios):
+                    operators.setdefault(radio, Operator())
+                result["radios"] = [
+                    {
+                        "id": radio,
+                        "name": profiles.get(radio, {}).get("name", f"Radio {radio}"),
+                        "color": profiles.get(radio, {}).get("color", ""),
+                        "icon": profiles.get(radio, {}).get("icon", "Radio"),
+                        "notes": profiles.get(radio, {}).get("notes", ""),
+                        "latestTime": operator.track[-1].track_time.isoformat() if operator.track else None,
+                        "track": [coordinates(point) for point in operator.track],
+                        "waypoints": [
+                            {"position": coordinates(point), "time": point.track_time.isoformat()}
+                            for point in sorted(operator.waypoints, key=lambda point: point.track_time, reverse=True)
+                        ],
+                    }
+                    for radio, operator in operators.items()
+                    if operator.track or radio in sms_radios
+                ]
+        return result
+
+    def log_rows(self, filters, profiles):
+        rows = []
+        for event, sms_id in reversed(self.log):
+            profile = profiles.get(event.radio_id)
+            name = (profile["name"] if profile else Profile(event.radio_id).name) if event.radio_id else ""
+            row = values(event, name)
+            if matches(row, filters):
+                rows.append((row, sms_id))
+        return rows, sorted({event.kind for event, _ in self.log})
+
+    def export_log(self, filters):
+        with self.lock:
+            profiles = {item["radio_id"]: item for item in self.catalog.read()["profiles"]}
+            rows, _ = self.log_rows(filters, profiles)
+        with io.StringIO(newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow(("Tipo", *HEADERS[1:]))
+            writer.writerows(row for row, _ in rows)
+            return stream.getvalue().encode("utf-8-sig")
+
+    def export_gpx(self, radio, destination):
+        with self.lock:
+            operator = operators_for(event for event in self.session.events() if event.radio_id == radio).get(radio)
+            profiles = self.catalog.read()["profiles"]
+        if operator is None:
+            raise FileNotFoundError("Nessuna traccia per questa radio.")
+        name = next((profile["name"] for profile in profiles if profile["radio_id"] == radio), f"Radio {radio}")
+        export_operator(destination, name, operator.track, operator.waypoints)
+
+    def store_records(self, key, payload):
+        records = validate_records(key, payload.get("records"))
+        with self.lock:
+            self.catalog.store(key, records, previous=payload.get("previous"),
+                               default_frequency=payload.get("default_frequency", ...))
+            self.revision += 1
+
+    def change_session(self, source=None):
+        with self.lock:
+            if self.thread is not None or self.closing:
+                raise ValueError("Ferma l’acquisizione prima di cambiare sessione.")
+            events = self.session.read(source) if source else []
+            self.session.preserve()
+            self.session.replace(events)
+            self.revision += 1
+            self.message = "Sessione aperta" if source else "Nuova sessione"
+
+    def receiver_status(self):
+        with self.lock:
+            settings = {key: getattr(self.config, key) for key in RECEIVER_FIELDS}
+            decoder = self.config.decoder
+        return {"settings": settings, "decoder": decoder, "available": which(decoder) is not None}
+
+    def store_receiver(self, payload):
+        settings = validate_receiver(payload)
+        with self.lock:
+            if self.thread is not None or self.checking_devices or self.closing:
+                raise ValueError("Ferma il ricevitore e attendi la fine della diagnostica.")
+            save_preferences(self.receiver_preferences, settings)
+            self.config = replace(self.config, **settings)
+
+    def list_devices(self):
+        with self.lock:
+            if self.thread is not None or self.checking_devices or self.closing:
+                raise ValueError("Ferma il ricevitore e attendi la fine della diagnostica.")
+            self.devices_done.clear()
+            config = self.config
+        try:
+            with TemporaryFile() as output:
+                code = probe_devices(config, output, timeout=12)
+                return {"code": code, "output": self.decoder_output(output)}
+        except subprocess.TimeoutExpired as error:
+            raise ValueError("Il decoder non ha completato la diagnostica entro 12 secondi.") from error
+        except BlockingIOError as error:
+            raise ValueError("Acquisizione già attiva per questa cartella raw.") from error
+        finally:
+            self.devices_done.set()
+
+    @staticmethod
+    def decoder_output(stream):
+        size = stream.seek(0, os.SEEK_END)
+        stream.seek(max(0, size - DECODER_OUTPUT_LIMIT))
+        data = stream.read(min(size, DECODER_OUTPUT_LIMIT))
+        return ANSI_COLOR.sub("", data.decode("utf-8", errors="replace"))
+
+    def read_decoder_log(self):
+        with self.lock:
+            path = self.decoder_log
+        if path is None:
+            return {"name": None, "output": ""}
+        try:
+            with path.open("rb") as stream:
+                return {"name": path.parent.name, "output": self.decoder_output(stream)}
+        except FileNotFoundError:
+            return {"name": None, "output": ""}
+
+    def start(self, frequency):
+        with self.lock:
+            if self.closing:
+                raise ValueError("Chiusura della console in corso.")
+            if self.thread is not None:
+                raise ValueError("Acquisizione già in corso.")
+            if self.checking_devices:
+                raise ValueError("Attendi la fine della diagnostica.")
+            if type(frequency) is not int or not 1 <= frequency <= 2**32 - 1:
+                raise ValueError("Inserire una frequenza valida in Hz.")
+            if not which(self.config.decoder):
+                raise ValueError("Decoder non disponibile. Eseguire rescuetrack --setup o verificare il percorso del decoder.")
+            self.config = replace(self.config, frequency_hz=frequency)
+            self.stop_requested.clear()
+            self.state = "starting"
+            self.message = ""
+            self.thread = Thread(target=self.receive, args=(self.config,))
+            self.thread.start()
+
+    def stop(self, *, closing=False):
+        with self.lock:
+            if closing:
+                self.closing = True
+            thread = self.thread
+            if thread is not None:
+                self.state = "stopping"
+                self.stop_requested.set()
+            return thread
+
+    def receive(self, config):
+        try:
+            capture(config, self.session, stop=self.stop_requested,
+                    notify=self.notify, on_recovered=self.recovered)
+        finally:
+            with self.lock:
+                if self.state != "error":
+                    self.state = "stopped"
+                self.thread = None
+
+    def recovered(self, event):
+        with self.lock:
+            self.revision += 1
+
+    def notify(self, event):
+        with self.lock:
+            if isinstance(event, Communication):
+                evicted_sms = len(self.log) == self.log.maxlen and self.log[0][1]
+                sms_id = uuid4().hex if event.kind == "SMS" else None
+                self.log.append((event, sms_id))
+                if event.position or sms_id or evicted_sms:
+                    self.revision += 1
+            elif event.state == "tracking_reconciled":
+                self.revision += 1
+            elif event.state == "decoder_log":
+                self.decoder_log = Path(event.message)
+            else:
+                if event.state == "error" or (event.state == "active" and self.state == "starting"):
+                    self.state = event.state
+                if event.message and event.state != "active":
+                    self.message = event.message
+
+
+class Server(ThreadingHTTPServer):
+    def __init__(self, address, console, credential, context, hostname):
+        ip, port = address
+        if ip.version == 6:
+            self.address_family = socket.AF_INET6
+        self.bind_ip = ip
+        self.console = console
+        self.credential = credential
+        self.context = context
+        self.hostname = hostname
+        super().__init__((str(ip), port), Handler)
+
+    def finish_request(self, request, client_address):
+        request.settimeout(10)
+        with self.context.wrap_socket(request, server_side=True, do_handshake_on_connect=False) as connection:
+            try:
+                connection.do_handshake()
+            except (ssl.SSLError, ConnectionError, TimeoutError):
+                return
+            super().finish_request(connection, client_address)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, format, *args):
+        pass
+
+    def headers_for(self, size, content_type, status, *, authenticate=False, filename=None):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(size))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        self.send_header("Content-Security-Policy",
+                         "default-src 'self'; style-src 'self' 'unsafe-inline'; "
+                         "img-src 'self' data: http: https:; "
+                         "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        if authenticate:
+            self.send_header("WWW-Authenticate", 'Basic realm="RescueTrack", charset="UTF-8"')
+        if filename:
+            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+        self.end_headers()
+
+    def reply(self, body, content_type, status=200, **options):
+        if content_type.startswith("text/") or content_type == "application/json":
+            content_type += "; charset=utf-8"
+        self.headers_for(len(body), content_type, status, **options)
+        self.wfile.write(body)
+
+    def download(self, path, content_type):
+        with path.open("rb") as stream:
+            self.headers_for(path.stat().st_size, content_type, 200, filename=path.name)
+            copyfileobj(stream, self.wfile)
+
+    def json(self, body, status=200):
+        self.reply(json.dumps(body, ensure_ascii=False).encode(), "application/json", status)
+
+    def authorized(self):
+        hosts = self.headers.get_all("Host", [])
+        try:
+            hostname = urlsplit("//" + hosts[0]).hostname if len(hosts) == 1 else None
+            if hostname is not None and hostname == self.server.hostname:
+                valid_host = True
+            elif hostname == "localhost":
+                valid_host = self.server.bind_ip.is_loopback
+            else:
+                host = ip_address(hostname)
+                valid_host = self.server.bind_ip == host or (
+                    self.server.bind_ip.is_unspecified and host.version == self.server.bind_ip.version
+                )
+        except ValueError:
+            valid_host = False
+        if not valid_host:
+            self.json({"error": "Host non valido."}, 400)
+            return False
+        credential = self.server.credential
+        if credential and not compare_digest(self.headers.get("Authorization", "").encode(), credential):
+            self.reply(b"Autenticazione richiesta", "text/plain", 401, authenticate=True)
+            return False
+        return True
+
+    def do_GET(self):
+        if not self.authorized():
+            return
+        target = urlsplit(self.path)
+        params = parse_qs(target.query)
+        filters = tuple(params.get(key, [""])[0].strip().casefold() for key in ("radio", "name", "kind", "query"))
+        console = self.server.console
+        path = target.path
+        try:
+            if path in ASSETS:
+                asset, content_type = ASSETS[path]
+                self.reply(asset.read_bytes(), content_type)
+            elif path == "/api/bootstrap":
+                self.json({"providers": console.maps.providers(), "logHeaders": ("Tipo", *HEADERS[1:]),
+                           "icons": SYMBOLS, "configuredFrequency": console.configured_frequency})
+            elif path == "/api/receiver":
+                self.json(console.receiver_status())
+            elif path == "/api/decoder/log":
+                self.json(console.read_decoder_log())
+            elif path == "/api/maps/providers":
+                self.json(console.maps.settings())
+            elif path == "/api/state":
+                self.json(console.snapshot(params.get("revision", [""])[0], filters))
+            elif path == "/export/log.csv":
+                self.reply(console.export_log(filters), "text/csv", filename="comunicazioni.csv")
+            elif path == "/export/session.rtsession":
+                with TemporaryDirectory() as directory:
+                    destination = Path(directory) / "sessione.rtsession"
+                    with console.lock:
+                        console.session.save(destination)
+                    self.download(destination, "application/octet-stream")
+            elif path.startswith("/export/gpx/"):
+                radio = path.removeprefix("/export/gpx/")
+                if not radio.isascii() or not radio.isdecimal() or len(radio) > 8:
+                    raise FileNotFoundError
+                with TemporaryDirectory() as directory:
+                    destination = Path(directory) / f"operatore_{radio}.gpx"
+                    console.export_gpx(int(radio), destination)
+                    self.download(destination, "application/gpx+xml")
+            elif path.startswith("/tiles/") and path.count("/") == 5:
+                body, mime = console.maps.tile(*path.removeprefix("/tiles/").split("/"))
+                self.reply(body, mime)
+            else:
+                raise FileNotFoundError
+        except FileNotFoundError:
+            self.json({"error": "Risorsa non trovata."}, 404)
+        except (OSError, SQLiteError, ValueError, InvalidOperation) as error:
+            self.json({"error": str(error)}, 400)
+
+    def body_size(self, limit, content_type):
+        size = int(self.headers.get("Content-Length", "0"))
+        if (not 0 < size <= limit or self.headers.get("Transfer-Encoding")
+                or self.headers.get_content_type() != content_type):
+            raise ValueError("Formato o dimensione della richiesta non validi.")
+        return size
+
+    def json_body(self, limit):
+        payload = json.loads(self.rfile.read(self.body_size(limit, "application/json")))
+        if not isinstance(payload, dict):
+            raise ValueError("Richiesta non valida.")
+        return payload
+
+    def open_session(self, console):
+        remaining = self.body_size(64 * 1024 * 1024, "application/octet-stream")
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "import.rtsession"
+            with path.open("wb") as stream:
+                while remaining:
+                    block = self.rfile.read(min(remaining, 64 * 1024))
+                    if not block:
+                        raise ValueError("Caricamento della sessione incompleto.")
+                    stream.write(block)
+                    remaining -= len(block)
+            console.change_session(path)
+
+    def catalog_csv(self, key, action):
+        profiles = key == "profiles"
+        if action == "import":
+            size = self.body_size(CATALOG_BODY_LIMIT, "application/octet-stream")
+            body = self.rfile.read(size)
+            if len(body) != size:
+                raise ValueError("Caricamento del CSV incompleto.")
+            with io.StringIO(body.decode("utf-8-sig"), newline="") as stream:
+                records = parse_records(stream, profiles=profiles)
+            self.json({"records": validate_records(key, [asdict(record) for record in records])})
+        else:
+            payload = self.json_body(CATALOG_BODY_LIMIT)
+            entries = validate_records(key, payload.get("records"))
+            record_type = Profile if profiles else Channel
+            with io.StringIO(newline="") as stream:
+                render_records(stream, (record_type(**entry) for entry in entries), profiles=profiles)
+                data = stream.getvalue().encode("utf-8-sig")
+            self.reply(data, "text/csv", filename=CATALOG_CSV[key])
+
+    def do_POST(self):
+        if not self.authorized():
+            return
+        # A browser must preflight cross-origin requests that use this header.
+        if self.headers.get("X-RescueTrack") != "1":
+            self.json({"error": "Richiesta non autorizzata."}, 403)
+            return
+        try:
+            console = self.server.console
+            route = self.path.split("/")
+            if (len(route) == 4 and route[1] == "api" and route[2] in CATALOG_CSV
+                    and route[3] in {"import", "export"}):
+                self.catalog_csv(route[2], route[3])
+                return
+            if self.path == "/api/start":
+                console.start(self.json_body(1024).get("frequency"))
+            elif self.path == "/api/stop":
+                console.stop()
+            elif self.path in {"/api/channels", "/api/profiles"}:
+                console.store_records(self.path.removeprefix("/api/"), self.json_body(CATALOG_BODY_LIMIT))
+            elif self.path == "/api/session/new":
+                console.change_session()
+            elif self.path == "/api/session/open":
+                self.open_session(console)
+            elif self.path == "/api/receiver":
+                console.store_receiver(self.json_body(1024))
+            elif self.path == "/api/decoder/devices":
+                self.json(console.list_devices())
+                return
+            elif self.path == "/api/maps/providers":
+                payload = self.json_body(512 * 1024)
+                console.maps.store(payload.get("records"), payload.get("previous"))
+            elif self.path == "/api/maps/gpx":
+                size = self.body_size(GPX_BODY_LIMIT, "application/octet-stream")
+                body = self.rfile.read(size)
+                if len(body) != size:
+                    raise ValueError("Caricamento del GPX incompleto.")
+                try:
+                    segments, waypoints = read_overlay(io.BytesIO(body))
+                except ParseError as error:
+                    raise ValueError(f"GPX non valido: {error}") from error
+                self.json({"segments": segments, "waypoints": waypoints})
+                return
+            elif self.path == "/api/maps/download":
+                console.maps.start(self.json_body(1024))
+            elif self.path == "/api/maps/cancel":
+                console.maps.cancel()
+            else:
+                self.json({"error": "Comando non trovato."}, 404)
+                return
+        except (ValueError, OSError, SQLiteError, InvalidOperation, TypeError) as error:
+            self.json({"error": str(error)}, 400)
+            return
+        self.json({"ok": True})
+
+
+def run(config_path, bind, port, password_file):
+    from base64 import b64encode
+    from signal import SIGTERM, signal
+
+    settings = WebSettings.load(config_path)
+    bind = bind if bind is not None else settings.bind
+    port = port if port is not None else settings.port
+    password = settings.password
+    if password_file is not None:
+        password = password_file.read_text(encoding="utf-8").rstrip("\r\n")
+        if not valid_password(password):
+            raise ValueError("Il file della password deve contenere una password.")
+    if not bind.is_loopback and password is None:
+        raise ValueError("Per un indirizzo non locale configura la password con --setup o --password-file.")
+    credential = b"Basic " + b64encode(f"{settings.username}:{password}".encode()) if password is not None else None
+
+    initialize_storage(config_path)
+    config = Config.load(config_path) if config_path.exists() else Config.defaults(config_path)
+    if settings.decoder is not None:
+        config = replace(config, decoder=settings.decoder)
+    context = tls_context(config_path, config, bind)
+    data = data_directory(config_path)
+    directory = data / "sessions"
+    prepare_session_directory(directory)
+    with file_lock(directory / ".session.lock", wait=False):
+        maps = WebMaps(data / "maps", config)
+        console = Console(config, TrackingSession(directory / ACTIVE_NAME), Catalog(config_path, config),
+                          maps, data / "receiver.json")
+        with Server((bind, port), console, credential, context, config.web_hostname) as server:
+            def interrupt(signum, frame):
+                raise KeyboardInterrupt
+
+            previous = signal(SIGTERM, interrupt)
+            try:
+                host = config.web_hostname or (f"[{bind}]" if bind.version == 6 else str(bind))
+                print(f"RescueTrack Web · https://{host}:{server.server_port}", flush=True)
+                notify_socket = os.environ.get("NOTIFY_SOCKET")
+                if notify_socket:
+                    if notify_socket.startswith("@"):
+                        notify_socket = "\0" + notify_socket[1:]
+                    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as notifier:
+                        notifier.sendto(b"READY=1", notify_socket)
+                server.serve_forever()
+            finally:
+                signal(SIGTERM, previous)
+                map_worker = maps.cancel(closing=True)
+                worker = console.stop(closing=True)
+                console.devices_done.wait()
+                if worker is not None:
+                    worker.join()
+                if map_worker is not None:
+                    map_worker.join()
+    return 0

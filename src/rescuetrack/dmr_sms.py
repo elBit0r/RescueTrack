@@ -1,6 +1,6 @@
 """Read UTF-16LE DMR Short Data messages from DSD-neo diagnostics."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 from decimal import Decimal
 import re
 
@@ -49,7 +49,7 @@ class ShortDataSms:
         self.pending_text = False
         self.payload = None
 
-    def feed(self, line: str, sync_time: str | None) -> Communication | None:
+    def feed(self, line: str, received: datetime | None) -> Communication | None:
         line = line.strip()
         if " Data Header - " in line or line == "Sync: no sync" or "CRC ERR" in line:
             self.reset()
@@ -61,7 +61,7 @@ class ShortDataSms:
         elif line.startswith(TEXT) and self.padding is not None:
             message = line.removeprefix(TEXT).strip()
             if message:
-                return self.event(message, sync_time)
+                return self.event(message, received)
             self.pending_text = True
         elif self.pending_text and (match := PDU.fullmatch(line)):
             self.payload = bytearray() if match[1] == self.header[1] else None
@@ -79,26 +79,18 @@ class ShortDataSms:
                     except UnicodeDecodeError:
                         message = ""
                     if message:
-                        return self.event(message, sync_time, packet)
+                        return self.event(message, received)
                 self.reset()
         return None
 
-    def event(self, message, sync_time, packet=None):
+    def event(self, message, received):
         _, source, target = map(int, self.header.groups())
         self.reset()
-        if not (0 < source <= 0xFFFFFF and sync_time):
+        if not (0 < source <= 0xFFFFFF and received is not None):
             return None
-        now = datetime.now(UTC)
-        try:
-            hour, minute, second = map(int, sync_time.split(":"))
-            received = now.replace(hour=hour, minute=minute, second=second, microsecond=0)
-        except ValueError:
-            return None
-        if received - now > timedelta(hours=12):
-            received -= timedelta(days=1)
         message = xml_text(message)
         coords = sms_coordinates(message)
         position = Position(source, *coords, received, sms_text=message) if coords else None
         return Communication(source, received, "SMS", message, position=position,
-                             source_log=f"DMR Short Data · {source} → {target}", packet=packet,
+                             source_log=f"DMR Short Data · {source} → {target}",
                              waypoint=position is not None)

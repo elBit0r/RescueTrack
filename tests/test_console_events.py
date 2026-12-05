@@ -153,7 +153,7 @@ class ConsoleEventTests(unittest.TestCase):
                 _drain(stream, DsdNeoAdapter(), directory, final=True, notify=events.append)
             reports = [event for event in events if isinstance(event, Communication)]
             self.assertEqual(len(reports), 3)
-            self.assertIsNone(reports[0].speed_kmh)
+            self.assertEqual(reports[0].speed_kmh, 0)
             self.assertEqual(reports[0].heading, 50)
             self.assertIsNone(reports[1].position)
             self.assertIsNone(reports[2].radio_id)
@@ -163,17 +163,18 @@ class ConsoleEventTests(unittest.TestCase):
             root = ET.parse(directory / "123456" / "123456.gpx")
             self.assertEqual(len(root.findall(f".//{tag('trkpt')}")), 1)
 
-    def test_track_order_and_explicit_waypoints_are_independent(self):
+    def test_track_includes_waypoints_in_time_order_without_duplicates(self):
         adapter = DsdNeoAdapter()
         earlier = adapter.decode(ROW)
         later = adapter.decode(ROW.replace("20:10", "20:11"))
-        waypoint = replace(earlier, waypoint=True)
+        newest = replace(adapter.decode(ROW.replace("20:10", "20:12")), waypoint=True)
+        waypoint = replace(adapter.decode(ROW.replace("20:10:00", "20:10:30")), waypoint=True)
+        coincident = replace(earlier, waypoint=True)
         operator = Operator()
-        self.assertEqual(operator.update(later), (0, True))
-        self.assertEqual(operator.update(earlier), (0, False))
-        self.assertEqual(operator.update(waypoint), (0, False))
-        self.assertEqual(operator.update(waypoint), (None, False))
-        self.assertEqual(operator.latest, later)
+        for event in (later, earlier, waypoint, waypoint, coincident, newest, replace(newest, waypoint=False)):
+            operator.update(event)
+        self.assertEqual(operator.track, [earlier.position, waypoint.position, later.position, newest.position])
+        self.assertEqual(operator.waypoints, [waypoint.position, coincident.position, newest.position])
         with TemporaryDirectory() as folder:
             directory = Path(folder)
             exported = directory / "export.gpx"
@@ -183,5 +184,7 @@ class ConsoleEventTests(unittest.TestCase):
             archive_waypoints(directory, operator.waypoints)
             for path in (exported, directory / "123456" / "123456.gpx"):
                 root = ET.parse(path).getroot()
-                self.assertEqual([node.tag for node in root], [tag("wpt"), tag("trk")])
-                self.assertEqual(len(root.findall(f".//{tag('trkpt')}")), 2)
+                self.assertEqual([node.tag for node in root], [tag("wpt")] * 3 + [tag("trk")])
+                self.assertEqual([point.findtext(tag("time")) for point in root.findall(f".//{tag('trkpt')}")],
+                                 ["2026-11-30T20:10:00Z", "2026-11-30T20:10:30Z",
+                                  "2026-11-30T20:11:00Z", "2026-11-30T20:12:00Z"])

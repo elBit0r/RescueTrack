@@ -10,11 +10,58 @@ from xml.etree import ElementTree as ET
 
 from rescuetrack.config import Config
 from rescuetrack.decoder_adapter import DsdNeoAdapter
+from rescuetrack.gpx_writer import archive
 from rescuetrack.receiver import ReceiverEvent, listen
 from rescuetrack.session import ACTIVE_NAME, CaptureJournal, TrackingSession
+from rescuetrack.tracking import Operator
 
 
 class TrackingSessionTests(unittest.TestCase):
+    def test_replays_sms_waypoint_after_midnight_without_duplicates(self):
+        class IdleDecoder(DsdNeoAdapter):
+            def command(self, config, position_log):
+                return [sys.executable, "-c", "pass"]
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            config = Config(root / "raw", root / "gpx")
+            session = TrackingSession(root / ACTIVE_NAME)
+            previous_capture = config.raw_dir / "capture-old"
+            previous_capture.mkdir(parents=True)
+            positions = previous_capture / "positions.tsv"
+            positions.touch()
+            (previous_capture / "locn-waypoints").touch()
+            (previous_capture / "capture-started-at").write_text("2026-12-01T23:59:58+00:00")
+            (previous_capture / "decoder.log").write_text(
+                "23:59:59 Sync: +DMR MS/DM MODE/MONO\n"
+                "00:00:01 Sync: +DMR MS/DM MODE/MONO | DATA\n"
+                " Slot 1 Data Header - Group - Short Data: Defined - Source: 123458 Target: 654321\n"
+                " SD:D [DD_HEAD] - SAP 10 - PADb 0 - FMT 15 [UTF-16LE]\n"
+                " Short Data Text (declared UTF-16LE; decoded UTF-16LE): Posizione 45.12, 7.33\n",
+                encoding="ascii",
+            )
+            recovered = []
+            with session.connect() as database:
+                journal = CaptureJournal(database)
+                journal.register(positions)
+                for _ in range(2):
+                    stop = Event()
+
+                    def notify(event):
+                        if event.state == "decoder_log":
+                            stop.set()
+
+                    listen(config, IdleDecoder(), stop=stop, notify=notify, journal=journal,
+                           on_recovered=recovered.append)
+
+            event, = session.events()
+            self.assertEqual(len(recovered), 1)
+            self.assertTrue(event.waypoint)
+            self.assertEqual(event.position.track_time.isoformat(), "2026-12-02T00:00:01+00:00")
+            root = ET.parse(config.gpx_dir / "123458" / "123458.gpx")
+            waypoint, = root.findall("{*}wpt")
+            self.assertEqual(waypoint.findtext("{*}time"), "2026-12-02T00:00:01Z")
+
     @unittest.skipUnless(os.name == "posix", "Verifica dei permessi POSIX")
     def test_session_files_are_private_on_creation_and_reopen(self):
         with TemporaryDirectory() as folder:
@@ -56,6 +103,7 @@ class TrackingSessionTests(unittest.TestCase):
             config = Config(root / "raw", root / "gpx")
             stop = Event()
             reported = []
+            live = Operator()
             with session.connect() as database:
                 journal = CaptureJournal(database)
 
@@ -63,6 +111,7 @@ class TrackingSessionTests(unittest.TestCase):
                     if isinstance(event, ReceiverEvent):
                         return
                     reported.append(event.waypoint)
+                    live.update(event)
                     if event.waypoint:
                         stop.set()
                         return
@@ -77,7 +126,14 @@ class TrackingSessionTests(unittest.TestCase):
                 position_log, = journal.offsets()
                 self.assertEqual(journal.offsets()[position_log], position_log.stat().st_size)
             self.assertEqual(reported, [False, True])
-            self.assertEqual([event.waypoint for event in session.events()], [False, True])
+            events = TrackingSession(session.path).events()
+            self.assertEqual([event.waypoint for event in events], [False, True])
+            restored = Operator()
+            for event in events:
+                restored.update(event)
+            self.assertEqual(live.track, [events[1].position, events[0].position])
+            self.assertEqual(restored.track, live.track)
+            self.assertEqual(restored.waypoints, live.waypoints)
             gpx = ET.parse(config.gpx_dir / "123456" / "123456.gpx")
             track, = gpx.findall(".//{*}trkpt")
             self.assertEqual(track.attrib["lat"], "45.12")
@@ -120,6 +176,50 @@ class TrackingSessionTests(unittest.TestCase):
             point, = session.events()
             self.assertTrue(point.waypoint)
             self.assertIn("tracking_reconciled", states)
+
+    def test_recovery_keeps_coincident_voice_from_another_capture(self):
+        class IdleDecoder(DsdNeoAdapter):
+            def command(self, config, position_log):
+                return [sys.executable, "-c", "pass"]
+
+        adapter = IdleDecoder()
+        for voice_capture in ("capture-a", "capture-z"):
+            with self.subTest(voice_capture=voice_capture), TemporaryDirectory() as folder:
+                root = Path(folder)
+                config = Config(root / "raw", root / "gpx")
+                session = TrackingSession(root / ACTIVE_NAME)
+                voice = config.raw_dir / voice_capture / "positions.tsv"
+                locn = config.raw_dir / "capture-locn" / "positions.tsv"
+                voice.parent.mkdir(parents=True)
+                locn.parent.mkdir()
+                voice.write_text("20261201\t201002\t123456\t45.13\t7.33\t0\t0\n", encoding="ascii")
+                locn.write_text("2026/12/01\t20:10:02\t123456\t45.13\t7.33\t0\t0\n", encoding="ascii")
+                locn.with_name("locn-waypoints").touch()
+                locn.with_name("decoder.log").write_text(
+                    "20:10:02 Sync: +DMR MS/DM MODE/MONO\n"
+                    " NMEA / LOCN; Source: 123456; 2026/12/01 20:10:01 (45.13°, 7.33°);\n",
+                    encoding="utf-8")
+                event = adapter.decode(voice.read_text(encoding="ascii"))
+                legacy_point = replace(event.position, embedded_gps=False)
+                archive(config.gpx_dir, [legacy_point])
+                with session.connect() as database:
+                    journal = CaptureJournal(database)
+                    journal.register(voice)
+                    journal.register(locn)
+                    journal.record(voice, replace(event, position=legacy_point), voice.stat().st_size)
+                    for _ in range(2):
+                        stop = Event()
+
+                        def notify(event):
+                            if isinstance(event, ReceiverEvent) and event.state == "decoder_log":
+                                stop.set()
+
+                        listen(config, adapter, stop=stop, notify=notify, journal=journal)
+                        self.assertEqual(sorted((event.waypoint, event.position.embedded_gps)
+                                                for event in session.events()), [(False, True), (True, False)])
+                        gpx = ET.parse(config.gpx_dir / "123456" / "123456.gpx")
+                        self.assertEqual(len(gpx.findall(".//{*}trkpt")), 1)
+                        self.assertEqual(len(gpx.findall("{*}wpt")), 1)
 
     def test_multiple_radios_waypoints_and_saved_copy(self):
         adapter = DsdNeoAdapter()

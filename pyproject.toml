@@ -8,7 +8,7 @@ dynamic = ["version"]
 requires-python = ">=3.11"
 license = "GPL-3.0-only"
 license-files = ["LICENSE"]
-dependencies = ["PyQt6>=6.6", "PyQt6-WebEngine>=6.6"]
+dependencies = []
 
 [project.scripts]
 rescuetrack = "rescuetrack.__main__:main"
@@ -17,4 +17,4 @@ rescuetrack = "rescuetrack.__main__:main"
 version = {attr = "rescuetrack.version.__version__"}
 
 [tool.setuptools.package-data]
-"rescuetrack.gui" = ["map/*", "rescuetrack.png"]
+"rescuetrack" = ["web_assets/*"]

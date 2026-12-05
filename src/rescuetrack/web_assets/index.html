@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RescueTrack</title>
+  <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+  <link rel="icon" href="/rescuetrack.png">
+  <link rel="stylesheet" href="/leaflet.css">
+  <link rel="stylesheet" href="/console.css">
+  <script defer src="/leaflet.js"></script>
+  <script defer src="/console.js"></script>
+</head>
+<body>
+  <header>
+    <h1><img src="/rescuetrack.png" alt="" width="24" height="24"> RescueTrack</h1>
+    <details id="console-menu">
+      <summary data-icon="Menu">Menu</summary>
+      <nav class="menu-panel" aria-label="Gestione console">
+        <h2>Sessione di tracciamento</h2>
+        <button id="new-session" data-icon="Nuovo" type="button" disabled>Nuova sessione</button>
+        <button id="open-session" data-icon="Apri" type="button" disabled>Apri sessione…</button>
+        <a id="save-session" data-icon="Salva" href="/export/session.rtsession">Salva sessione come…</a>
+        <hr>
+        <button id="receiver-settings" data-icon="Ricevitore" type="button">Impostazioni ricevitore</button>
+        <button id="decoder-log" data-icon="Log" type="button">Log del decoder</button>
+        <button id="edit-providers" data-icon="Cartografia" type="button">Gestione provider</button>
+        <button id="appearance" data-icon="Opzioni" type="button">Aspetto</button>
+        <button id="edit-channels" data-icon="Ripetitore" type="button" disabled>Gestione canali</button>
+        <button id="edit-profiles" data-icon="Squadra" type="button" disabled>Anagrafica ID</button>
+      </nav>
+    </details>
+    <input id="session-file" type="file" accept=".rtsession" hidden>
+    <form id="receiver">
+      <select id="channel" aria-label="Canale di ricezione" disabled></select>
+      <label id="manual-frequency">Frequenza (Hz) <input id="frequency" type="number" min="1" max="4294967295" step="1" required disabled></label>
+      <button id="start" type="submit" disabled><span id="start-label">START</span></button>
+      <button id="stop" type="button" hidden disabled><span id="stop-label">STOP</span></button>
+    </form>
+    <div class="receiver-status">
+      <span id="receiver-dot"></span>
+      <span id="status" role="status">Connessione…</span>
+    </div>
+    <span id="session-status" role="status"></span>
+    <time id="clock" aria-label="Ora locale"></time>
+  </header>
+  <main>
+    <aside id="radio-panel" aria-label="Radio e livelli mappa">
+      <h2 id="radio-title" data-icon="Radio">Radio e ID catturati</h2>
+      <ul id="radios"></ul>
+      <section id="map-layers" aria-labelledby="layers-title">
+        <h2 id="layers-title" data-icon="Waypoint">Tracce GPX e waypoint</h2>
+        <div class="layer-controls">
+          <ul id="fixed-waypoints"></ul>
+          <button id="import-gpx" type="button">Carica GPX…</button>
+          <input id="gpx-file" type="file" accept=".gpx,application/gpx+xml" hidden>
+          <p id="gpx-status" role="status">Nessun GPX caricato.</p>
+          <ul id="gpx-list"></ul>
+        </div>
+      </section>
+    </aside>
+    <div id="radio-divider" class="divider" role="separator" aria-orientation="vertical"
+         aria-label="Larghezza elenco radio" aria-controls="radio-panel" tabindex="0"></div>
+    <section id="map-panel" class="map-panel" aria-label="Mappa operativa">
+      <div class="toolbar">
+        <label>Cartografia <select id="provider"></select></label>
+        <label><input id="local-only" type="checkbox"> Solo mappe locali</label>
+        <button id="download-map" data-icon="Scarica" type="button" disabled>Scarica mappa offline</button>
+        <button id="cancel-map" type="button" hidden>Annulla download</button>
+        <button id="restore-map" data-icon="Waypoint" type="button" disabled>Vai alla vista offline</button>
+        <button id="gpx-upload-shortcut" type="button">Carica GPX…</button>
+        <span id="map-status" role="status"></span>
+      </div>
+      <div id="map"></div>
+    </section>
+    <div id="log-divider" class="divider" role="separator" aria-orientation="horizontal"
+         aria-label="Altezza area mappa" aria-controls="map-panel" tabindex="0"></div>
+    <section id="log-panel" class="log-panel" aria-labelledby="log-title">
+      <div class="toolbar log-header">
+        <h2 id="log-title">Log delle comunicazioni</h2>
+        <div class="log-actions">
+          <button id="configure-log" data-icon="Opzioni" type="button" disabled>Colonne</button>
+          <a id="export-log" class="button" data-icon="Scarica" href="/export/log.csv">Esporta CSV</a>
+        </div>
+      </div>
+      <form class="toolbar" id="filters">
+        <label>ID radio <input name="radio" type="search" inputmode="numeric"></label>
+        <label>Operatore <input name="name" type="search"></label>
+        <label>Tipo <select name="kind"><option value="">Tutti i tipi</option></select></label>
+        <label>Cerca <input name="query" type="search"></label>
+        <button type="reset">Azzera filtri</button>
+      </form>
+      <div class="table-scroll">
+        <table>
+          <thead><tr id="log-headings"></tr></thead>
+          <tbody id="log"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <div id="row-actions" role="group" hidden></div>
+
+  <dialog id="log-columns-dialog" aria-labelledby="log-columns-title">
+    <h2 id="log-columns-title">Colonne del log</h2>
+    <div class="dialog-body">
+      <p class="field-help">La selezione si applica subito e viene ricordata in questo browser.</p>
+      <div id="log-column-options" class="settings-grid"></div>
+    </div>
+    <div class="toolbar dialog-actions">
+      <button id="reset-log-columns" type="button">Ripristina predefinite</button>
+      <button type="button" data-close>Chiudi</button>
+    </div>
+  </dialog>
+
+  <dialog id="catalog-dialog" aria-labelledby="catalog-title">
+    <form id="catalog-form">
+      <h2 id="catalog-title"></h2>
+      <div class="toolbar dialog-tools">
+        <button id="add-record" data-icon="Aggiungi" type="button">Aggiungi</button>
+        <button id="import-catalog" data-icon="Apri" type="button">Importa CSV…</button>
+        <input id="catalog-file" type="file" accept=".csv,text/csv" hidden>
+        <button id="export-catalog" data-icon="Scarica" type="button">Esporta elenco corrente</button>
+      </div>
+      <div class="dialog-body">
+        <p class="field-help">Il CSV esportato include le modifiche ancora da salvare.</p>
+        <label id="default-frequency-option" hidden>Canale all’avvio <select id="startup-channel" name="startup-channel"></select></label>
+        <label id="profile-search-option" hidden>Cerca per ID o nome <input id="profile-search" type="search"></label>
+        <div id="catalog-rows"></div>
+        <p id="profile-no-results" role="status" hidden>Nessuna voce corrispondente.</p>
+      </div>
+      <p id="catalog-error" role="status"></p>
+      <div class="toolbar dialog-actions">
+        <button id="close-catalog" type="button" data-cancel-editor>Annulla</button>
+        <button id="save-catalog" data-icon="Salva" class="primary" type="submit">Salva</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="receiver-dialog" aria-labelledby="receiver-title">
+    <h2 id="receiver-title">Impostazioni ricevitore</h2>
+    <form id="receiver-settings-form">
+      <div class="dialog-body">
+        <p id="decoder-status"></p>
+        <div class="settings-grid">
+          <label>Indice RTL-SDR <input name="rtl_device" type="number" min="0" max="2147483647" required></label>
+          <label>Guadagno (dB, 0 = automatico) <input name="gain_db" type="number" min="0" max="49" required></label>
+          <label>Correzione PPM <input name="ppm" type="number" min="-2147483648" max="2147483647" required></label>
+          <label><input name="auto_ppm" type="checkbox"> Correzione PPM automatica</label>
+        </div>
+        <p id="receiver-availability" role="status"></p>
+        <p id="receiver-error" class="dialog-status" role="status"></p>
+        <button id="diagnose-decoder" type="button" disabled>Elenca ricevitori RTL-SDR</button>
+        <p id="diagnostic-status" role="status"></p>
+        <pre id="diagnostic-output" class="decoder-output" hidden></pre>
+      </div>
+      <div class="toolbar dialog-actions">
+        <button type="button" data-cancel-editor>Annulla</button>
+        <button id="save-receiver" class="primary" type="submit" disabled>Salva</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="decoder-dialog" aria-labelledby="decoder-title">
+    <h2 id="decoder-title">Log del decoder</h2>
+    <div class="dialog-body">
+      <p id="decoder-log-status" role="status"></p>
+      <pre id="decoder-output" class="decoder-output" tabindex="0"></pre>
+    </div>
+    <div class="toolbar dialog-actions"><button type="button" data-close>Chiudi</button></div>
+  </dialog>
+
+  <dialog id="providers-dialog" aria-labelledby="providers-title">
+    <h2 id="providers-title">Gestione provider</h2>
+    <form id="providers-form">
+      <div class="toolbar dialog-tools">
+        <button id="add-provider" type="button">Aggiungi provider</button>
+        <button id="reset-providers" type="button">Ripristina provider predefiniti</button>
+      </div>
+      <div class="dialog-body">
+        <p class="field-help">Usa un URL XYZ HTTP o HTTPS, per esempio <code>https://mappe.example.org/{z}/{x}/{y}.png</code>.
+          Se l’URL per il download è vuoto, viene usato l’URL online. Abilita il download solo se la fonte lo consente.</p>
+        <div id="provider-rows"></div>
+      </div>
+      <p id="providers-error" class="dialog-status" role="status"></p>
+      <div class="toolbar dialog-actions">
+        <button type="button" data-cancel-editor>Annulla</button>
+        <button id="save-providers" class="primary" type="submit" disabled>Salva</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="waypoint-dialog" aria-labelledby="waypoint-title">
+    <form id="waypoint-form">
+      <h2 id="waypoint-title"></h2>
+      <div class="dialog-body">
+        <p class="field-help">Inserisci coordinate in gradi decimali, per esempio <code>45.0701, 7.6821</code>.
+          La posizione viene salvata in questo browser.</p>
+        <label class="stacked-field">Incolla latitudine e longitudine
+          <input id="waypoint-pair" name="coordinate_pair" type="text" autocomplete="off" placeholder="45.0701, 7.6821" aria-describedby="waypoint-error">
+        </label>
+        <p id="waypoint-error" class="field-error" role="status"></p>
+        <div class="settings-grid">
+          <label>Latitudine <input name="latitude" type="number" min="-90" max="90" step="any" required></label>
+          <label>Longitudine <input name="longitude" type="number" min="-180" max="180" step="any" required></label>
+        </div>
+        <button id="preview-waypoint" type="button">Mostra anteprima sulla mappa</button>
+        <div id="waypoint-preview" aria-label="Anteprima del waypoint" hidden></div>
+      </div>
+      <div class="toolbar dialog-actions">
+        <button type="button" data-cancel-editor>Annulla</button>
+        <button class="primary" type="submit">Salva</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="appearance-dialog" aria-labelledby="appearance-title">
+    <h2 id="appearance-title" data-icon="Opzioni">Aspetto</h2>
+    <div class="dialog-body">
+      <label>Tema <select id="theme"><option value="dark">Scuro</option><option value="light">Chiaro</option></select></label>
+    </div>
+    <div class="toolbar dialog-actions">
+      <button id="close-appearance" class="primary" type="button">Chiudi</button>
+    </div>
+  </dialog>
+
+  <dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+    <h2 id="confirm-title"></h2>
+    <div class="dialog-body" id="confirm-message"></div>
+    <div class="toolbar dialog-actions">
+      <button id="cancel-confirm" type="button" autofocus>Annulla</button>
+      <button id="accept-confirm" class="primary" type="button">Conferma</button>
+    </div>
+  </dialog>
+</body>
+</html>
