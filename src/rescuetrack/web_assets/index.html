@@ -13,7 +13,7 @@
 </head>
 <body>
   <header>
-    <h1><img src="/rescuetrack.png" alt="" width="24" height="24"> RescueTrack</h1>
+    <h1>RescueTrack</h1>
     <details id="console-menu">
       <summary data-icon="Menu">Menu</summary>
       <nav class="menu-panel" aria-label="Gestione console">
@@ -29,6 +29,8 @@
         <button id="appearance" data-icon="Opzioni" type="button">Aspetto</button>
         <button id="edit-channels" data-icon="Ripetitore" type="button" disabled>Gestione canali</button>
         <button id="edit-profiles" data-icon="Squadra" type="button" disabled>Anagrafica ID</button>
+        <hr>
+        <button id="about" type="button">About</button>
       </nav>
     </details>
     <input id="session-file" type="file" accept=".rtsession" hidden>
@@ -44,7 +46,14 @@
       <span id="receiver-status-detail"></span>
     </div>
     <span id="session-status" role="status"></span>
-    <time id="clock" aria-label="Ora locale"></time>
+    <div class="clock-and-logo">
+      <button id="accesses" data-icon="Squadra" type="button" aria-haspopup="dialog"
+              aria-label="Client online e registro accessi" title="Client online e registro accessi">
+        <span id="online-count">–</span>
+      </button>
+      <time id="clock" aria-label="Ora locale"></time>
+      <img src="/rescuetrack.png" alt="" width="24" height="24">
+    </div>
   </header>
   <main>
     <aside id="radio-panel" aria-label="Radio e livelli mappa">
@@ -70,7 +79,6 @@
         <span><button id="download-map" data-icon="Scarica" type="button" disabled>Scarica mappa offline</button></span>
         <button id="cancel-map" type="button" hidden>Annulla download</button>
         <button id="restore-map" data-icon="Waypoint" type="button" disabled>Vai alla vista offline</button>
-        <button id="gpx-upload-shortcut" type="button">Carica GPX…</button>
         <span id="map-status" role="status"></span>
       </div>
       <div id="map"></div>
@@ -224,6 +232,38 @@
     </div>
     <div class="toolbar dialog-actions">
       <button id="close-appearance" class="primary" type="button">Chiudi</button>
+    </div>
+  </dialog>
+
+  <dialog id="about-dialog" aria-labelledby="about-title">
+    <h2 id="about-title">About RescueTrack</h2>
+    <div class="dialog-body">
+      <p>Victor Giusti</p>
+      <a href="mailto:v.giusti@gmail.com">v.giusti@gmail.com</a>
+    </div>
+    <div class="toolbar dialog-actions">
+      <button id="close-about" class="primary" type="button">Chiudi</button>
+    </div>
+  </dialog>
+
+  <dialog id="access-dialog" aria-labelledby="access-title">
+    <h2 id="access-title">Registro accessi</h2>
+    <div class="dialog-body">
+      <h3>Client online</h3>
+      <ul id="online-clients"></ul>
+      <h3>Storico</h3>
+      <div class="table-scroll">
+        <table aria-label="Storico degli accessi">
+          <thead><tr><th scope="col">Data e ora</th><th scope="col">Utente</th><th scope="col">Indirizzo IP</th></tr></thead>
+          <tbody id="access-history"></tbody>
+        </table>
+      </div>
+      <p id="access-status" role="status"></p>
+    </div>
+    <div class="toolbar dialog-actions">
+      <button id="access-latest" type="button">Più recenti</button>
+      <button id="access-older" type="button" disabled>Più vecchi</button>
+      <button type="button" data-close autofocus>Chiudi</button>
     </div>
   </dialog>
 

@@ -57,7 +57,7 @@ header:is([data-state="stopped"], [data-state="starting"], [data-state="stopping
     --receiver-color: var(--sms-accent);
 }
 header[data-state="error"] { --receiver-color: var(--error); }
-h1 { display: flex; align-items: center; gap: .4rem; margin: 0 .4rem 0 0; font-size: 1rem; }
+h1 { margin: 0 .4rem 0 0; font-size: 1rem; }
 h2 { margin: 0; font-size: 1rem; }
 input, button, select, textarea, .button, summary {
     font: inherit;
@@ -97,7 +97,11 @@ header[data-state="error"] .receiver-status {
 }
 #receiver-status-detail:empty { display: none; }
 #map-status { color: var(--muted); overflow-wrap: anywhere; }
-#clock { margin-left: auto; font: bold 1.25rem ui-monospace, monospace; }
+.clock-and-logo { margin-inline-start: auto; display: flex; align-items: center; gap: .4rem; }
+#accesses { display: inline-flex; align-items: center; border-color: transparent; padding-inline: .35rem; }
+#accesses .radio-icon { margin-right: .25rem; }
+#online-count { font-size: .85rem; font-variant-numeric: tabular-nums; }
+#clock { font: bold 1.25rem ui-monospace, monospace; }
 
 #console-menu { position: relative; z-index: 1100; }
 #console-menu summary { display: flex; align-items: center; }
@@ -267,6 +271,13 @@ dialog::backdrop { background: #0c111980; }
 dialog form { display: block; }
 dialog h2 { position: sticky; top: 0; z-index: 3; background: var(--header); padding: .7rem .85rem; border-bottom: 1px solid var(--border); }
 .dialog-body { padding: 1rem .85rem; }
+#access-dialog .table-scroll { max-height: 38dvh; }
+#access-dialog h3 { margin: 0 0 .45rem; }
+#online-clients { margin: 0 0 1rem; padding-inline-start: 1.25rem; overflow-wrap: anywhere; }
+#access-status { margin: .5rem 0 0; }
+#access-status:empty { display: none; }
+#about-dialog p { margin: 0 0 .4rem; }
+#about-dialog a { color: var(--focus); }
 .dialog-actions {
     position: sticky;
     bottom: 0;

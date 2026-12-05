@@ -18,7 +18,7 @@ from sqlite3 import Error as SQLiteError
 from tempfile import TemporaryDirectory, TemporaryFile
 from threading import Event, RLock, Thread
 from urllib.parse import parse_qs, urlsplit
-from uuid import uuid4
+from uuid import UUID, uuid4
 from xml.etree.ElementTree import ParseError
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -36,6 +36,7 @@ from .records_csv import parse_records, render_records
 from .session import ACTIVE_NAME, TrackingSession, prepare_session_directory
 from .symbols import SYMBOLS
 from .tracking import Operator
+from .web_access import WebAccess
 from .web_maps import WebMaps
 from .web_preferences import receiver_preferences, save_preferences
 from .web_settings import WebSettings, valid_password
@@ -380,7 +381,7 @@ class Console:
 
 
 class Server(ThreadingHTTPServer):
-    def __init__(self, address, console, credential, context, hostname):
+    def __init__(self, address, console, credential, context, hostname, access):
         ip, port = address
         if ip.version == 6:
             self.address_family = socket.AF_INET6
@@ -389,6 +390,7 @@ class Server(ThreadingHTTPServer):
         self.credential = credential
         self.context = context
         self.hostname = hostname
+        self.access = access
         super().__init__((str(ip), port), Handler)
 
     def finish_request(self, request, client_address):
@@ -482,7 +484,19 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/maps/providers":
                 self.json(console.maps.settings())
             elif path == "/api/state":
-                self.json(console.snapshot(params.get("revision", [""])[0], filters))
+                state = console.snapshot(params.get("revision", [""])[0], filters)
+                try:
+                    client = UUID(self.headers.get("X-RescueTrack-Client", ""))
+                except ValueError:
+                    client = None
+                state.update(self.server.access.presence(
+                    client, self.client_address[0], params.get("online") == ["1"]))
+                self.json(state)
+            elif path == "/api/accesses":
+                before = int(params.get("before", [str(2**63 - 1)])[0])
+                if not 0 < before < 2**63:
+                    raise ValueError("Pagina del registro accessi non valida.")
+                self.json(self.server.access.history(before))
             elif path == "/export/log.csv":
                 self.reply(console.export_log(filters), "text/csv", filename="comunicazioni.csv")
             elif path == "/export/session.rtsession":
@@ -656,7 +670,8 @@ def run(config_path, bind, port, password_file):
         maps = WebMaps(data / "maps", config)
         console = Console(config, TrackingSession(directory / ACTIVE_NAME), Catalog(config_path, config),
                           maps, data / "receiver.json")
-        with Server((bind, port), console, credential, context, config.web_hostname) as server:
+        access = WebAccess(data / "web-access.sqlite3", settings.username if credential else None)
+        with Server((bind, port), console, credential, context, config.web_hostname, access) as server:
             def interrupt(signum, frame):
                 raise KeyboardInterrupt
 

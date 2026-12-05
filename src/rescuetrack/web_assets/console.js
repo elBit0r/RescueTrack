@@ -31,6 +31,13 @@ const receiverStates = {
 };
 const menu = $("#console-menu");
 const confirmDialog = $("#confirm-dialog");
+const accessDialog = $("#access-dialog");
+const accessClientKey = "rescuetrack-access-client";
+const accessClient = localStorage.getItem(accessClientKey) || crypto.randomUUID();
+localStorage.setItem(accessClientKey, accessClient);
+let onlineSignature;
+let accessBefore;
+let accessRequest;
 
 let revision;
 let logSignature;
@@ -912,6 +919,8 @@ theme.addEventListener("change", () => {
 });
 $("#appearance").addEventListener("click", () => $("#appearance-dialog").showModal());
 $("#close-appearance").addEventListener("click", () => $("#appearance-dialog").close());
+$("#about").addEventListener("click", () => $("#about-dialog").showModal());
+$("#close-about").addEventListener("click", () => $("#about-dialog").close());
 
 function confirmAction(title, message, action, {offerDiscard = false} = {}) {
     $("#confirm-title").textContent = title;
@@ -996,15 +1005,82 @@ for (const dialog of document.querySelectorAll("dialog:has(form)")) {
     });
 }
 
+function showAccessPresence(data) {
+    const count = data?.onlineCount;
+    $("#online-count").textContent = count ?? "–";
+    $("#accesses").setAttribute("aria-label", count === undefined
+        ? "Client online e registro accessi" : `Client online: ${count}. Apri il registro accessi`);
+    if (!accessDialog.open || (data && !data.onlineClients)) return;
+    const clients = data?.onlineClients;
+    const signature = JSON.stringify(clients ?? null);
+    if (signature === onlineSignature) return;
+    onlineSignature = signature;
+    const items = (clients?.length ? clients.map(({username, ip}) => `${username ?? "Accesso locale"} · ${ip}`)
+        : [clients ? "Nessun client online." : "Stato non disponibile."]).map(label => {
+        const item = document.createElement("li");
+        item.textContent = label;
+        return item;
+    });
+    $("#online-clients").replaceChildren(...items);
+}
+
+async function loadAccessHistory(before = null) {
+    accessRequest?.abort();
+    const controller = new AbortController();
+    accessRequest = controller;
+    const older = $("#access-older");
+    const status = $("#access-status");
+    older.disabled = true;
+    status.textContent = "Caricamento…";
+    try {
+        const path = before === null ? "/api/accesses" : `/api/accesses?before=${before}`;
+        const data = await request(path, {signal: controller.signal});
+        if (controller.signal.aborted) return;
+        const rows = data.entries.map(({started, username, ip}) => {
+            const row = document.createElement("tr");
+            for (const value of [new Date(started).toLocaleString(), username ?? "Accesso locale", ip]) {
+                row.insertCell().textContent = value;
+            }
+            return row;
+        });
+        $("#access-history").replaceChildren(...rows);
+        accessBefore = data.before;
+        status.textContent = rows.length ? "" : "Nessun accesso registrato.";
+    } catch (error) {
+        if (!controller.signal.aborted) status.textContent = error.message;
+    } finally {
+        if (!controller.signal.aborted) older.disabled = accessBefore == null;
+    }
+}
+
+$("#accesses").addEventListener("click", async () => {
+    onlineSignature = undefined;
+    $("#online-clients").innerHTML = "<li>Caricamento…</li>";
+    $("#access-history").replaceChildren();
+    accessBefore = null;
+    accessDialog.showModal();
+    await refresh();
+    if (accessDialog.open) loadAccessHistory();
+});
+$("#access-latest").addEventListener("click", () => loadAccessHistory());
+$("#access-older").addEventListener("click", () => loadAccessHistory(accessBefore));
+accessDialog.addEventListener("close", () => {
+    if (!accessDialog.open) accessRequest?.abort();
+});
+
 async function refresh() {
     window.clearTimeout(nextRefresh);
     const number = ++requestNumber;
     const query = filterQuery();
     $("#export-log").href = "/export/log.csv?" + query;
     if (revision !== undefined) query.set("revision", revision);
+    if (accessDialog.open) query.set("online", "1");
     try {
-        const data = await request("/api/state?" + query);
+        const data = await request("/api/state?" + query, {
+            headers: {"X-RescueTrack-Client": accessClient},
+        });
         if (number !== requestNumber) return;
+        showAccessPresence(data);
         showCatalog(data.catalog, data.catalogRevisions);
         if (revision === undefined && !frequency.value && data.frequency !== null) {
             frequency.value = data.frequency;
@@ -1028,6 +1104,7 @@ async function refresh() {
         refreshDecoderLog();
     } catch (error) {
         if (number !== requestNumber) return;
+        showAccessPresence();
         showReceiverStatus(undefined, error.message);
         latestState = undefined;
         showState(undefined);
@@ -1702,10 +1779,8 @@ function fixedWaypoint(id, name, icon, color) {
 
 const gpxList = $("#gpx-list");
 const gpxStatus = $("#gpx-status");
-const gpxUploadButtons = [$("#import-gpx"), $("#gpx-upload-shortcut")];
-for (const button of gpxUploadButtons) {
-    button.addEventListener("click", () => $("#gpx-file").click());
-}
+const gpxUploadButton = $("#import-gpx");
+gpxUploadButton.addEventListener("click", () => $("#gpx-file").click());
 
 function showGpx(file, {segments, waypoints}) {
     const color = "#a855f7";
@@ -1752,7 +1827,7 @@ $("#gpx-file").addEventListener("change", async event => {
     event.target.value = "";
     if (!file) return;
     gpxStatus.textContent = "Caricamento GPX…";
-    for (const button of gpxUploadButtons) button.disabled = true;
+    gpxUploadButton.disabled = true;
     try {
         showGpx(file, await request("/api/maps/gpx", postOptions(file)));
         gpxStatus.textContent = "Livello GPX caricato.";
@@ -1760,7 +1835,7 @@ $("#gpx-file").addEventListener("change", async event => {
     } catch (error) {
         gpxStatus.textContent = error.message;
     } finally {
-        for (const button of gpxUploadButtons) button.disabled = false;
+        gpxUploadButton.disabled = false;
     }
 });
 
