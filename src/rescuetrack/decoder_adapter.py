@@ -6,6 +6,7 @@ from typing import Protocol
 
 from .config import Config
 from .models import Communication, Position
+from .recordings import JOURNAL_NAME, WAV_DIRECTORY
 
 
 def decoder_command(decoder: str, *arguments: str) -> list[str]:
@@ -14,7 +15,7 @@ def decoder_command(decoder: str, *arguments: str) -> list[str]:
 
 
 class DecoderAdapter(Protocol):
-    def command(self, config: Config, position_log: Path) -> list[str]: ...
+    def command(self, config: Config, position_log: Path, *, recording=False) -> list[str]: ...
 
     def parse(self, line: str) -> Position: ...
 
@@ -23,13 +24,17 @@ class DsdNeoAdapter:
     def __init__(self, log_timezone: tzinfo = UTC):
         self.log_timezone = log_timezone
 
-    def command(self, config: Config, position_log: Path) -> list[str]:
+    def command(self, config: Config, position_log: Path, *, recording=False) -> list[str]:
         if config.frequency_hz is None:
             raise ValueError("Impostare frequency_hz in config.toml")
         # Six decimal places in MHz preserve the configured integer Hz.
         mhz, hz = divmod(config.frequency_hz, 1_000_000)
         source = f"rtl:{config.rtl_device}:{mhz}.{hz:06d}M:{config.gain_db}:{config.ppm}:48:0:2"
         command = decoder_command(config.decoder, "-fs", "-i", source, "-o", "null", "-L", str(position_log), "-Z")
+        if recording:
+            directory = position_log.parent
+            command.extend(("-P", "-7", str(directory / WAV_DIRECTORY),
+                            "--wav-journal", str(directory / JOURNAL_NAME)))
         if config.auto_ppm:
             command.append("--auto-ppm")
         return command

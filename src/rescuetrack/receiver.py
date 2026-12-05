@@ -22,6 +22,7 @@ from .decoder_diagnostics import ANSI_COLOR, DsdNeoDiagnostics
 from .file_lock import file_lock
 from .gpx_writer import archive, archive_waypoints
 from .models import Communication, Position
+from .recordings import Recording, RecordingJournal
 from .session import CaptureJournal
 from .tracking import point_key
 
@@ -32,7 +33,7 @@ class ReceiverEvent:
     message: str = ""
 
 
-ReceiverSink = Callable[[ReceiverEvent | Communication], None]
+ReceiverSink = Callable[[ReceiverEvent | Communication | Recording], None]
 PositionSink = Callable[[Communication, int], bool | None]
 GPX_RADIO_ERRORS = (OSError, ValueError, ParseError, KeyError, TypeError, InvalidOperation)
 
@@ -285,7 +286,8 @@ def _probe_rtl_input(config: Config, *, timeout: float) -> tuple[bool, bytes]:
 def listen(config: Config, adapter: DecoderAdapter, *,
            stop: Event | None = None, notify: ReceiverSink | None = None,
            journal: CaptureJournal | None = None,
-           on_recovered: Callable[[Communication], None] | None = None) -> None:
+           on_recovered: Callable[[Communication], None] | None = None,
+           recording: bool = False) -> None:
     raw_dir = config.raw_dir.resolve()
     raw_dir.mkdir(parents=True, exist_ok=True)
     stop = stop or Event()
@@ -344,7 +346,12 @@ def listen(config: Config, adapter: DecoderAdapter, *,
         positions = session / "positions.tsv"
         positions.touch(mode=0o600)
         diagnostic = session / "decoder.log"
-        command = adapter.command(config, positions)
+        if recording:
+            command = adapter.command(config, positions, recording=True)
+            audio_journal = RecordingJournal(session)
+        else:
+            command = adapter.command(config, positions)
+            audio_journal = None
         stream = stack.enter_context(positions.open("rb"))
         decoder_log = stack.enter_context(diagnostic.open("wb"))
         diagnostics = stack.enter_context(diagnostic.open("rb"))
@@ -365,6 +372,8 @@ def listen(config: Config, adapter: DecoderAdapter, *,
         pending = {}
 
         def publish_diagnostic(event: Communication) -> None:
+            if audio_journal is not None and event.kind == "Voce":
+                event = replace(event, capture=str(session))
             if event.kind == "SMS":
                 logging.info("SMS DMR %s [%s]: %s", event.radio_id,
                              event.received_at_utc.isoformat(), event.data)
@@ -395,6 +404,11 @@ def listen(config: Config, adapter: DecoderAdapter, *,
             if journal is not None:
                 journal.advance(positions, min(pending, default=stream.tell()))
 
+        def poll_recordings():
+            if audio_journal is not None and notify is not None:
+                for item in audio_journal.poll():
+                    notify(item)
+
         try:
             while process.poll() is None and not stop.is_set():
                 diagnostic_reader.poll(publish_diagnostic)
@@ -405,6 +419,7 @@ def listen(config: Config, adapter: DecoderAdapter, *,
                     elif not ready and time.monotonic() - started_at > 20:
                         raise ValueError(f"Avvio RTL-SDR non confermato. Consultare {diagnostic}")
                 drain(final=False)
+                poll_recordings()
                 stop.wait(0.25)
         except KeyboardInterrupt:
             stop.set()
@@ -412,5 +427,6 @@ def listen(config: Config, adapter: DecoderAdapter, *,
             _stop(process)
             diagnostic_reader.poll(publish_diagnostic)
             drain(final=True)
+            poll_recordings()
         if not stop.is_set():
             raise ValueError(f"Decoder terminato (codice {process.returncode}). Consultare {diagnostic}")

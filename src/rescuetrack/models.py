@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 
@@ -38,6 +38,8 @@ class Communication:
     target_id: int | None = None
     target_kind: str | None = None
     slot: int | None = None
+    communication_id: int | None = field(default=None, compare=False)
+    capture: str | None = field(default=None, compare=False)
 
     @property
     def coordinates(self) -> tuple[Decimal, Decimal] | None:

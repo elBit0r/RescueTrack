@@ -3,6 +3,7 @@ import csv
 import io
 import json
 import os
+import re
 import socket
 import ssl
 import subprocess
@@ -29,9 +30,10 @@ from .config import Config, RECEIVER_FIELDS, data_directory, initialize_storage,
 from .decoder_diagnostics import ANSI_COLOR
 from .file_lock import file_lock
 from .gpx_reader import read_overlay
-from .gpx_writer import export_operator, export_session
+from .gpx_writer import export_operator
 from .models import Communication
 from .receiver import probe_devices
+from .recordings import Recording, RecordingJournal, WAV_DIRECTORY
 from .records_csv import parse_records, render_records
 from .session import ACTIVE_NAME, TrackingSession, prepare_session_directory
 from .symbols import SYMBOLS
@@ -91,6 +93,11 @@ class Console:
         self.stop_requested = Event()
         self.state = "stopped"
         self.message = ""
+        self.recording = False
+        for path in session.capture_paths():
+            if path.parent.parent == self.config.raw_dir.resolve():
+                for recording in RecordingJournal(path.parent).poll():
+                    session.append_recording(recording)
         self.log = deque(((event, uuid4().hex if event.kind == "SMS" else None)
                           for event in session.communications(500)), maxlen=500)
         self.instance = uuid4().hex
@@ -106,6 +113,7 @@ class Console:
             records = self.catalog.read()
             profiles = {item["radio_id"]: item for item in records["profiles"]}
             rows, kinds = self.log_rows(filters, profiles)
+            audio = self.session.recording_links()
             sms = {sms_id: event.radio_id for event, sms_id in self.log if sms_id}
             frequency = self.config.frequency_hz
             if self.thread is None and records["default_frequency"] is not None:
@@ -116,8 +124,10 @@ class Console:
                 "sessionId": self.session_id,
                 "message": self.message,
                 "frequency": frequency,
-                "log": [row for row, _ in rows],
-                "logSmsIds": [sms_id for _, sms_id in rows],
+                "log": [row for row, _, _ in rows],
+                "logSmsIds": [sms_id for _, sms_id, _ in rows],
+                "logAudioIds": [audio.get(event.communication_id) for _, _, event in rows],
+                "recording": self.recording,
                 "sms": sms,
                 "kinds": kinds,
                 "revision": current,
@@ -158,7 +168,7 @@ class Console:
             name = (profile["name"] if profile else Profile(event.radio_id).name) if event.radio_id else ""
             row = values(event, name)
             if matches(row, filters):
-                rows.append((row, sms_id))
+                rows.append((row, sms_id, event))
         return rows, sorted({event.kind for event, _ in self.log})
 
     def export_log(self, filters):
@@ -168,7 +178,7 @@ class Console:
         with io.StringIO(newline="") as stream:
             writer = csv.writer(stream)
             writer.writerow(("Tipo", *HEADERS[1:]))
-            writer.writerows(row for row, _ in rows)
+            writer.writerows(row for row, _, _ in rows)
             return stream.getvalue().encode("utf-8-sig")
 
     def export_gpx(self, radio, destination):
@@ -188,73 +198,109 @@ class Console:
                                auto_listen=payload.get("auto_listen", ...))
             self.revision += 1
 
-    def save_session(self, destination):
-        with self.lock:
-            self.session.save_current(destination)
+    def audio_path(self, identifier):
+        return self.recording_file(self.session.recording_path(identifier))
+
+    def recording_file(self, path):
+        if (path.parent.name != WAV_DIRECTORY or path.parent.parent.parent != self.config.raw_dir.resolve()
+                or path.resolve() != path or not path.is_file()):
+            raise FileNotFoundError
+        return path
 
     def export_session(self, destination):
         with self.lock:
-            operators = operators_for(self.session.events())
-            messages = self.session.sms()
+            points, messages, recordings = self.session.export_contents()
             names = {profile["radio_id"]: profile["name"] for profile in self.catalog.read()["profiles"]}
-        gpx = destination.with_name("tracce-e-waypoint.gpx")
-        export_session(gpx, [
-            (names.get(radio, f"Radio {radio}"), operator.track, operator.waypoints)
-            for radio, operator in operators.items()
-        ])
-        with io.StringIO(newline="") as stream, ZipFile(destination, "w", ZIP_DEFLATED) as archive:
-            writer = csv.writer(stream)
-            writer.writerow(("Ricezione (UTC)", "ID radio", "Operatore", "SMS", "Destinatario", "Slot"))
-            writer.writerows(
-                (event.received_at_utc.isoformat() if event.received_at_utc else "",
-                 event.radio_id, names.get(event.radio_id, ""), event.data, recipient(event), event.slot)
-                for event in messages
-            )
-            archive.write(gpx, gpx.name)
-            archive.writestr("sms.csv", stream.getvalue().encode("utf-8-sig"))
+        with TemporaryDirectory(dir=destination.parent) as directory, ZipFile(destination, "w", ZIP_DEFLATED) as archive:
+            links = {}
+            rows = []
+            for index, (filename, started, communication) in enumerate(recordings, 1):
+                path = self.recording_file(Path(filename))
+                stamp = started[:19].replace("-", "").replace(":", "")
+                entry = f"audio/{index:08d}_{stamp}Z.wav"
+                archive.write(path, entry)
+                if communication is not None:
+                    links[communication] = entry
+                else:
+                    rows.append((started, "Audio", "", "", "", "", "", "", "Chiamata non associata", entry))
+            for radio, operator in sorted(operators_for(points).items()):
+                gpx = Path(directory) / f"radio-{radio}.gpx"
+                export_operator(gpx, names.get(radio, f"Radio {radio}"), operator.track, operator.waypoints)
+                archive.write(gpx, f"gpx/{gpx.name}")
+            for event in [*messages, *(point for point in points if point.kind == "GPS")]:
+                latitude, longitude = event.coordinates or ("", "")
+                rows.append((event.received_at_utc.isoformat() if event.received_at_utc else "",
+                             event.kind, event.radio_id, names.get(event.radio_id, ""), recipient(event),
+                             event.slot, latitude, longitude, event.data, links.get(event.communication_id, "")))
+            with io.StringIO(newline="") as stream:
+                writer = csv.writer(stream)
+                writer.writerow(("Ricezione (UTC)", "Tipo", "ID radio", "Operatore", "Destinatario",
+                                 "Slot", "Latitudine", "Longitudine", "Dati", "Audio"))
+                writer.writerows(sorted(rows, key=lambda row: row[0]))
+                archive.writestr("comunicazioni.csv", stream.getvalue().encode("utf-8-sig"))
 
-    def change_session(self, source=None, *, discard=False, destination=None, expected=None):
-        events, messages = self.session.read_contents(source) if source else ([], [])
+    def check_session_change(self, expected):
+        if self.switching_session or self.closing:
+            raise ValueError("Cambio di sessione o chiusura della console già in corso.")
+        if expected is not None and expected != self.session_id:
+            raise ValueError("La sessione attiva è cambiata. Riapri il comando dal menu.")
+
+    def change_session(self, *, discard=False, destination=None, expected=None):
         with self.lock:
-            if self.switching_session or self.closing:
-                raise ValueError("Cambio di sessione o chiusura della console già in corso.")
-            if expected is not None and expected != self.session_id:
-                raise ValueError("La sessione attiva è cambiata. Riapri il comando dal menu.")
+            self.check_session_change(expected)
             self.switching_session = True
-            thread = self.thread
-            resume = thread is not None and not self.stop_requested.is_set()
+            resume = self.thread is not None and not self.stop_requested.is_set()
+            thread = self.stop()
             frequency = self.config.frequency_hz
-            if resume:
-                self.stop()
+        try:
+            if thread is not None:
+                thread.join()
+            if destination is not None:
+                self.export_session(destination)
+            with self.lock:
+                if self.closing:
+                    raise ValueError("Chiusura della console in corso.")
+                if not discard and self.session.has_unsaved_changes():
+                    self.session.preserve()
+                self.session.replace([])
+                self.recording = False
+                self.log.clear()
+                self.session_id = uuid4().hex
+                self.revision += 1
+        finally:
+            self.resume_receiver(resume, frequency)
+        with self.lock:
+            if self.state != "error":
+                self.message = "Nuova sessione"
+
+    def set_recording(self, enabled, expected):
+        if type(enabled) is not bool:
+            raise ValueError("Impostazione della registrazione non valida.")
+        with self.lock:
+            self.check_session_change(expected)
+            if self.recording == enabled:
+                return
+            self.switching_session = True
+            resume = self.thread is not None and not self.stop_requested.is_set()
+            thread = self.stop()
+            frequency = self.config.frequency_hz
         try:
             if thread is not None:
                 thread.join()
             with self.lock:
-                if self.closing:
-                    raise ValueError("Chiusura della console in corso.")
-                if destination is not None:
-                    self.session.save(destination)
-                    self.session.preserve()
-                elif not discard and self.session.has_unsaved_changes():
-                    self.session.preserve()
-                self.session.replace(events, messages)
-                self.log.clear()
-                self.log.extend((event, uuid4().hex if event.kind == "SMS" else None)
-                                for event in messages[-self.log.maxlen:])
-                self.session_id = uuid4().hex
-                self.revision += 1
+                self.recording = enabled
         finally:
-            with self.lock:
-                self.switching_session = False
-                if resume and not self.closing:
-                    try:
-                        self.start(frequency)
-                    except (ValueError, RuntimeError) as error:
-                        self.state = "error"
-                        self.message = str(error)
+            self.resume_receiver(resume, frequency)
+
+    def resume_receiver(self, resume, frequency):
         with self.lock:
-            if self.state != "error":
-                self.message = "Sessione caricata" if source else "Nuova sessione"
+            self.switching_session = False
+            if resume and not self.closing:
+                try:
+                    self.start(frequency)
+                except (ValueError, RuntimeError) as error:
+                    self.state = "error"
+                    self.message = str(error)
 
     def receiver_status(self):
         with self.lock:
@@ -332,7 +378,7 @@ class Console:
             self.stop_requested.clear()
             self.state = "starting"
             self.message = ""
-            self.thread = Thread(target=self.receive, args=(self.config,))
+            self.thread = Thread(target=self.receive, args=(self.config, self.recording))
             self.thread.start()
 
     def stop(self, *, closing=False):
@@ -345,10 +391,10 @@ class Console:
                 self.stop_requested.set()
             return thread
 
-    def receive(self, config):
+    def receive(self, config, recording):
         try:
             capture(config, self.session, stop=self.stop_requested,
-                    notify=self.notify, on_recovered=self.recovered)
+                    notify=self.notify, on_recovered=self.recovered, recording=recording)
         finally:
             with self.lock:
                 if self.state != "error":
@@ -365,9 +411,13 @@ class Console:
                 evicted_sms = len(self.log) == self.log.maxlen and self.log[0][1]
                 sms_id = uuid4().hex if event.kind == "SMS" else None
                 if event.kind in ("SMS", "Voce"):
-                    self.session.append_communication(event)
+                    identifier = self.session.append_communication(event)
+                    event = replace(event, communication_id=identifier)
                 self.log.append((event, sms_id))
                 if event.position or event.kind in ("SMS", "Voce") or evicted_sms:
+                    self.revision += 1
+            elif isinstance(event, Recording):
+                if self.session.append_recording(event):
                     self.revision += 1
             elif event.state == "tracking_reconciled":
                 self.revision += 1
@@ -407,7 +457,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
-    def headers_for(self, size, content_type, status, *, authenticate=False, filename=None):
+    def headers_for(self, size, content_type, status, *, authenticate=False, filename=None, byte_range=None):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(size))
@@ -418,6 +468,10 @@ class Handler(BaseHTTPRequestHandler):
                          "default-src 'self'; style-src 'self' 'unsafe-inline'; "
                          "img-src 'self' data: http: https:; "
                          "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        if byte_range is not None:
+            self.send_header("Accept-Ranges", "bytes")
+            if byte_range:
+                self.send_header("Content-Range", byte_range)
         if authenticate:
             self.send_header("WWW-Authenticate", 'Basic realm="RescueTrack", charset="UTF-8"')
         if filename:
@@ -434,6 +488,35 @@ class Handler(BaseHTTPRequestHandler):
         with path.open("rb") as stream:
             self.headers_for(path.stat().st_size, content_type, 200, filename=path.name)
             copyfileobj(stream, self.wfile)
+
+    def play_audio(self, path):
+        with path.open("rb") as stream:
+            size = os.fstat(stream.fileno()).st_size
+            header = self.headers.get("Range")
+            if header is None:
+                self.headers_for(size, "audio/wav", 200, byte_range="")
+                copyfileobj(stream, self.wfile)
+                return
+            match = re.fullmatch(r"bytes=([0-9]{0,20})-([0-9]{0,20})", header)
+            if match and match[1]:
+                start = int(match[1])
+                end = min(int(match[2]), size - 1) if match[2] else size - 1
+            elif match and match[2]:
+                start, end = max(0, size - int(match[2])), size - 1
+            else:
+                start, end = 0, -1
+            if not 0 <= start <= end < size:
+                self.headers_for(0, "audio/wav", 416, byte_range=f"bytes */{size}")
+                return
+            remaining = end - start + 1
+            self.headers_for(remaining, "audio/wav", 206, byte_range=f"bytes {start}-{end}/{size}")
+            stream.seek(start)
+            while remaining:
+                block = stream.read(min(remaining, 64 * 1024))
+                if not block:
+                    break
+                self.wfile.write(block)
+                remaining -= len(block)
 
     def json(self, body, status=200):
         self.reply(json.dumps(body, ensure_ascii=False).encode(), "application/json", status)
@@ -499,11 +582,11 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(self.server.access.history(before))
             elif path == "/export/log.csv":
                 self.reply(console.export_log(filters), "text/csv", filename="comunicazioni.csv")
-            elif path == "/export/session.rtsession":
-                with TemporaryDirectory() as directory:
-                    destination = Path(directory) / "sessione.rtsession"
-                    console.save_session(destination)
-                    self.download(destination, "application/octet-stream")
+            elif re.fullmatch(r"/api/recordings/[0-9a-f]{32}", path):
+                try:
+                    self.play_audio(console.audio_path(path.rsplit("/", 1)[1]))
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
             elif path == "/export/session.zip":
                 with TemporaryDirectory() as directory:
                     destination = Path(directory) / "sessione.zip"
@@ -540,30 +623,16 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("Richiesta non valida.")
         return payload
 
-    def change_session(self, console, *, upload):
+    def change_session(self, console):
         choice = self.headers.get("X-Session-Action")
         with TemporaryDirectory() as directory:
-            path = None
-            if upload:
-                path = Path(directory) / "import.rtsession"
-                self.receive_session_file(path)
-            destination = Path(directory) / "sessione.rtsession" if choice == "save" else None
-            console.change_session(path, discard=choice == "discard", destination=destination,
+            destination = Path(directory) / "sessione.zip" if choice == "save" else None
+            console.change_session(discard=choice == "discard", destination=destination,
                                    expected=self.headers.get("X-Session-Id"))
             if destination is not None:
-                self.download(destination, "application/octet-stream")
+                self.download(destination, "application/zip")
             else:
                 self.json({"ok": True})
-
-    def receive_session_file(self, path):
-        remaining = self.body_size(64 * 1024 * 1024, "application/octet-stream")
-        with path.open("wb") as stream:
-            while remaining:
-                block = self.rfile.read(min(remaining, 64 * 1024))
-                if not block:
-                    raise ValueError("Caricamento della sessione incompleto.")
-                stream.write(block)
-                remaining -= len(block)
 
     def catalog_csv(self, key, action):
         profiles = key == "profiles"
@@ -604,12 +673,12 @@ class Handler(BaseHTTPRequestHandler):
                 console.stop()
             elif self.path in {"/api/channels", "/api/profiles"}:
                 console.store_records(self.path.removeprefix("/api/"), self.json_body(CATALOG_BODY_LIMIT))
-            elif self.path in {"/api/session/new", "/api/session/open"}:
-                upload = self.path.endswith("/open")
-                if not upload:
-                    self.json_body(1024)
-                self.change_session(console, upload=upload)
+            elif self.path == "/api/session/new":
+                self.json_body(1024)
+                self.change_session(console)
                 return
+            elif self.path == "/api/recording":
+                console.set_recording(self.json_body(1024).get("enabled"), self.headers.get("X-Session-Id"))
             elif self.path == "/api/receiver":
                 console.store_receiver(self.json_body(1024))
             elif self.path == "/api/decoder/devices":

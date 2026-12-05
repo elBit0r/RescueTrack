@@ -2,6 +2,8 @@ from base64 import b64decode
 from csv import DictReader
 from dataclasses import replace
 from io import StringIO
+import json
+from wave import open as open_wave
 from os import utime
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -15,6 +17,7 @@ from rescuetrack.config import Config
 from rescuetrack.decoder_adapter import DsdNeoAdapter
 from rescuetrack.gpx_writer import tag
 from rescuetrack.models import Communication
+from rescuetrack.recordings import JOURNAL_NAME, RecordingJournal, WAV_DIRECTORY
 from rescuetrack.records_csv import parse_records
 from rescuetrack.session import ACTIVE_NAME, TrackingSession
 from rescuetrack.tiles import tile_path
@@ -82,7 +85,7 @@ class WebRegressionTests(TestCase):
         self.assertEqual(filtered["sms"], {newest: 123456, oldest: 123456})
         self.assertNotIn(newest.encode(), self.console.export_log(("",) * 4))
 
-    def test_session_copy_and_zip_keep_sms_outside_the_visible_log(self):
+    def test_session_zip_includes_gps_and_sms_outside_the_visible_log(self):
         older_sms = Communication(123456, None, "SMS", "Messaggio privo di coordinate")
         self.console.notify(older_sms)
         for _ in range(self.console.log.maxlen):
@@ -96,24 +99,68 @@ class WebRegressionTests(TestCase):
             self.session.append(database, first)
             self.session.append(database, second)
 
-        saved = self.session.path.with_name("salvata.rtsession")
-        self.console.save_session(saved)
-        self.assertFalse(TrackingSession(self.session.path).has_unsaved_changes())
-        self.console.change_session(destination=saved)
+        destination = self.session.path.with_name("sessione.zip")
+        self.console.change_session(destination=destination)
         self.assertEqual(self.session.sms(), [])
-        self.console.change_session(saved)
-        state = self.console.snapshot(None, ("",) * 4)
-        self.assertFalse(state["unsavedSession"])
-        self.assertEqual(state["log"][0][-1], older_sms.data)
+        with ZipFile(destination) as archive:
+            roots = [ET.fromstring(archive.read(f"gpx/radio-{radio}.gpx")) for radio in (123456, 123457)]
+            self.assertEqual(sum(len(root.findall(tag("trk"))) for root in roots), 2)
+            self.assertEqual(sum(len(root.findall(tag("wpt"))) for root in roots), 1)
+            rows = list(DictReader(StringIO(archive.read("comunicazioni.csv").decode("utf-8-sig"))))
+            self.assertEqual([row["Dati"] for row in rows if row["Tipo"] == "SMS"], [older_sms.data])
+            self.assertEqual([row["Latitudine"] for row in rows if row["Tipo"] == "GPS"], ["45.13", "45.13"])
 
-        destination = saved.with_suffix(".zip")
+    def test_recordings_use_capture_and_slot_and_export_in_start_order(self):
+        capture = self.console.config.raw_dir.resolve() / "capture-test"
+        calls = capture / WAV_DIRECTORY
+        calls.mkdir(parents=True)
+        started = DsdNeoAdapter().decode("20261201\t201002\t123456\t45.13\t7.33\t0\t50").received_at_utc
+        voice = Communication(123456, started, "Voce", "", target_id=91,
+                              target_kind="group", slot=1, capture=str(capture))
+        for event in (voice, replace(voice, slot=2), replace(voice, slot=2),
+                      replace(voice, capture=str(capture.with_name("capture-old")))):
+            self.console.notify(event)
+
+        publications = []
+        for name, when, slot in (("second_GROUP_call.wav", 1, 1), ("first_GROUP_call.wav", 0, 0)):
+            with open_wave(str(calls / name), "wb") as stream:
+                stream.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+                stream.writeframes(b"\0" * 8000)
+            publications.append(json.dumps({
+                "v": 1, "type": "publish", "file": f"calls/{name}",
+                "start": int(started.timestamp()) + when, "duration_ms": 500,
+                "source": "123456", "target": "91", "slot": slot,
+            }))
+        journal_path = capture / JOURNAL_NAME
+        journal_path.write_text("\n".join(publications), encoding="utf-8")
+        journal = RecordingJournal(capture)
+        for recording in journal.poll():
+            self.console.notify(recording)
+        self.assertEqual(len(self.session.export_contents()[2]), 1)
+        with journal_path.open("a", encoding="utf-8") as stream:
+            stream.write("\n")
+        for recording in journal.poll():
+            self.console.notify(recording)
+        for recording in RecordingJournal(capture).poll():
+            self.console.notify(recording)
+        state = self.console.snapshot(None, ("",) * 4)
+        self.assertFalse(state["recording"])
+        self.assertEqual(state["logAudioIds"][:3], [None, None, None])
+        self.assertEqual(self.console.audio_path(state["logAudioIds"][3]), calls / "first_GROUP_call.wav")
+
+        destination = self.session.path.with_name("audio.zip")
         self.console.export_session(destination)
         with ZipFile(destination) as archive:
-            root = ET.fromstring(archive.read("tracce-e-waypoint.gpx"))
-            self.assertEqual(len(root.findall(tag("trk"))), 2)
-            self.assertEqual(len(root.findall(tag("wpt"))), 1)
-            rows = list(DictReader(StringIO(archive.read("sms.csv").decode("utf-8-sig"))))
-            self.assertEqual([row["SMS"] for row in rows], [older_sms.data])
+            audio = [entry for entry in archive.namelist() if entry.startswith("audio/")]
+            self.assertEqual(audio, ["audio/00000001_20261201T201002Z.wav", "audio/00000002_20261201T201003Z.wav"])
+            rows = list(DictReader(StringIO(archive.read("comunicazioni.csv").decode("utf-8-sig"))))
+            self.assertEqual([row["Tipo"] for row in rows if row["Audio"]], ["Voce", "Audio"])
+        self.console.set_recording(True, state["sessionId"])
+        self.console.change_session(discard=True)
+        self.assertFalse(self.console.snapshot(None, ("",) * 4)["recording"])
+        self.assertTrue((calls / "first_GROUP_call.wav").is_file())
+        with self.assertRaises(FileNotFoundError):
+            self.console.audio_path(state["logAudioIds"][3])
 
     def test_truncated_png_is_rejected_and_replaced(self):
         image = b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAA"

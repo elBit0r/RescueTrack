@@ -36,11 +36,14 @@
 - [x] Rendere visibili ora e anzianità dell’ultima posizione anche nell’elenco radio.
 - [x] Rendere la console installabile da Chrome con l’icona RescueTrack e l’apertura in una finestra dedicata. Chromium ha verificato il manifest e i criteri di installabilità su HTTPS con autenticazione e configurazione temporanea.
 - [x] Verificare il riuso delle mappe offline dopo il riavvio e l’assenza di richieste esterne con **Solo mappe locali**, anche quando mancano tasselli.
+- [x] Aggiungere la registrazione voce DMR su richiesta e il pulsante **Play** sulle righe del log con audio associato. La registrazione è disattivata all’avvio e per ogni nuova sessione.
+- [x] Esportare la sessione in uno ZIP con un GPX per radio, il CSV delle comunicazioni con le coordinate disponibili e i WAV in ordine cronologico. I WAV originali restano sul server. Il caricamento di sessioni dal PC è stato rimosso dalla console e dall’API.
 
 La prova nel browser ha usato un TOML temporaneo, un decoder simulato, un GPX sintetico e un provider di tasselli su loopback. Dopo il riavvio del server, la vista offline ha riutilizzato i tasselli salvati. Fuori dalla zona scaricata, il browser ha segnalato i tasselli mancanti e non ha effettuato richieste esterne. Il provider simulato non ha ricevuto richieste durante la prova in modalità locale.
 
 ### 3. Prove radio
 
+- [x] Verificare registrazione, riproduzione ed export di chiamate DMR con una RTL-SDR reale. Il 5 dicembre 2026, con una RTL-SDR Blog V4 e DSD-neo 2.13.0 su 169,800 MHz, sono stati registrati quattro WAV dalla radio 20300, gruppo 1954, slot 1, color code 1. In Chromium ogni pulsante **Play** ha avviato il WAV della propria riga. I quattro WAV nello ZIP erano in ordine cronologico, identici agli originali e collegati alle rispettive righe del CSV. Dopo **STOP**, DSD-neo ha rilasciato la chiavetta.
 - [x] Verificata la ricezione delle posizioni GPS via ripetitore.
 - [ ] Annotare frequenza di uscita, color code, slot e modalità di invio della prova via ripetitore. Verificare separatamente l’invio periodico.
 - [ ] Ripetere i flussi operativi nel browser con decoder reale e confrontare ID e coordinate con SDRTrunk. Controllare il GPX prodotto. Con un solo ricevitore, ripetere la trasmissione a radio ferma dopo aver cambiato decoder.

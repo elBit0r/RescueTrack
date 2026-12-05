@@ -57,7 +57,7 @@ header:is([data-state="stopped"], [data-state="starting"], [data-state="stopping
     --receiver-color: var(--sms-accent);
 }
 header[data-state="error"] { --receiver-color: var(--error); }
-h1 { margin: 0 .4rem 0 0; font-size: 1rem; }
+h1 { display: flex; align-items: center; gap: .4rem; margin: 0; font-size: 1rem; }
 h2 { margin: 0; font-size: 1rem; }
 input, button, select, textarea, .button, summary {
     font: inherit;

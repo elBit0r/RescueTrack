@@ -8,12 +8,13 @@ from pathlib import Path
 import sqlite3
 import stat
 from tempfile import NamedTemporaryFile
+from uuid import uuid4
 
 from .models import Communication, Position
 from .tracking import point_key
 
 
-SESSION_VERSION = 6
+SESSION_VERSION = 7
 ACTIVE_NAME = "session-active.sqlite3"
 CREATE_POINTS = """
 CREATE TABLE points (
@@ -53,8 +54,8 @@ CREATE_SMS = """
 CREATE TABLE sms (radio INTEGER, received TEXT, data TEXT NOT NULL, latitude TEXT, longitude TEXT)
 """
 INSERT_COMMUNICATION = """
-INSERT INTO communications (radio, received, data, latitude, longitude, kind, target, target_kind, slot)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO communications (radio, received, data, latitude, longitude, kind, target, target_kind, slot, capture)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 """
 
 
@@ -62,24 +63,24 @@ def communication_values(event):
     latitude, longitude = event.coordinates or (None, None)
     return (event.radio_id, utc_text(event.received_at_utc) if event.received_at_utc else None,
             event.data, decimal_text(latitude), decimal_text(longitude),
-            event.kind, event.target_id, event.target_kind, event.slot)
+            event.kind, event.target_id, event.target_kind, event.slot, event.capture)
 
 
 def load_communications(database, *, limit=None, sms_only=False, legacy=False):
     if legacy:
-        query = "SELECT radio, received, data, latitude, longitude, 'SMS', NULL, NULL, NULL FROM sms ORDER BY rowid"
+        query = "SELECT radio, received, data, latitude, longitude, 'SMS', NULL, NULL, NULL, NULL FROM sms ORDER BY rowid"
         params = ()
     else:
-        columns = "radio, received, data, latitude, longitude, kind, target, target_kind, slot"
+        columns = "radio, received, data, latitude, longitude, kind, target, target_kind, slot, rowid"
         where = " WHERE kind = 'SMS'" if sms_only else ""
         query = f"SELECT {columns} FROM communications{where} ORDER BY rowid"
         params = ()
         if limit is not None:
-            query = (f"SELECT {columns} FROM (SELECT rowid, * FROM communications{where} "
+            query = (f"SELECT {columns} FROM (SELECT rowid AS rowid, * FROM communications{where} "
                      "ORDER BY rowid DESC LIMIT ?) ORDER BY rowid")
             params = (limit,)
     messages = []
-    for radio, received, data, lat, lon, kind, target, target_kind, slot in database.execute(query, params):
+    for radio, received, data, lat, lon, kind, target, target_kind, slot, communication_id in database.execute(query, params):
         if (not isinstance(data, str) or (radio is not None and (type(radio) is not int or not 0 <= radio <= 0xFFFFFF))
                 or (received is not None and not isinstance(received, str)) or (lat is None) != (lon is None)):
             raise ValueError("La sessione contiene una comunicazione non valida.")
@@ -98,7 +99,8 @@ def load_communications(database, *, limit=None, sms_only=False, legacy=False):
         if stamp is not None and stamp.utcoffset() is None:
             raise ValueError("La sessione contiene un SMS senza fuso orario.")
         messages.append(Communication(radio, stamp, kind, data, anonymous_coordinates=coordinates,
-                                      target_id=target, target_kind=target_kind, slot=slot))
+                                      target_id=target, target_kind=target_kind, slot=slot,
+                                      communication_id=communication_id))
     return messages
 
 
@@ -148,7 +150,7 @@ def decimal_text(value):
 
 def load_points(database):
     version = database.execute("PRAGMA user_version").fetchone()[0]
-    if version not in (1, 2, 3, 4, 5, SESSION_VERSION):
+    if version not in (1, 2, 3, 4, 5, 6, SESSION_VERSION):
         raise ValueError("Formato della sessione non riconosciuto.")
     events = []
     query = SELECT_POINTS.format(sms_text="NULL" if version == 1 else "sms_text",
@@ -252,7 +254,7 @@ class TrackingSession:
                 database.execute(CREATE_POINTS)
             elif version == 1:
                 database.execute("ALTER TABLE points ADD COLUMN sms_text TEXT")
-            elif version not in (2, 3, 4, 5, SESSION_VERSION):
+            elif version not in (2, 3, 4, 5, 6, SESSION_VERSION):
                 raise ValueError("Versione della sessione attiva non supportata.")
             if version < 3:
                 database.execute(CREATE_CAPTURES)
@@ -281,6 +283,19 @@ class TrackingSession:
                 database.execute("ALTER TABLE communications ADD COLUMN target INTEGER")
                 database.execute("ALTER TABLE communications ADD COLUMN target_kind TEXT")
                 database.execute("ALTER TABLE communications ADD COLUMN slot INTEGER")
+            if version < 7:
+                database.execute("ALTER TABLE communications ADD COLUMN capture TEXT")
+                database.execute(
+                    "CREATE INDEX voice_capture ON communications(capture, slot, radio, target) WHERE kind = 'Voce'"
+                )
+                database.execute("""
+                    CREATE TABLE recordings (
+                        id TEXT PRIMARY KEY NOT NULL,
+                        path TEXT UNIQUE NOT NULL,
+                        started TEXT NOT NULL,
+                        communication INTEGER UNIQUE
+                    )
+                """)
             if version != SESSION_VERSION:
                 database.execute(f"PRAGMA user_version = {SESSION_VERSION}")
 
@@ -307,9 +322,64 @@ class TrackingSession:
 
     def append_communication(self, event):
         with self.connect() as database:
-            database.execute(INSERT_COMMUNICATION, communication_values(event))
+            row = database.execute(INSERT_COMMUNICATION, communication_values(event))
             if event.position is not None:
                 database.execute(INSERT_POINT, point_values(event))
+            return row.lastrowid
+
+    def append_recording(self, recording):
+        with self.connect() as database:
+            database.execute("BEGIN IMMEDIATE")
+            communication = None
+            if recording.source and recording.target and recording.slot:
+                # The diagnostic header can precede the first audio frame by part of a second.
+                start = int(recording.started.timestamp())
+                end = start + (recording.duration_ms + 999) // 1000
+                rows = database.execute("""
+                    SELECT rowid FROM communications
+                    WHERE kind = 'Voce' AND capture = ? AND slot = ? AND radio = ? AND target = ?
+                      AND (? IS NULL OR target_kind = ?)
+                      AND unixepoch(received) BETWEEN ? AND ?
+                    LIMIT 2
+                """, (str(recording.path.parent.parent), recording.slot, recording.source,
+                      recording.target, recording.target_kind, recording.target_kind,
+                      start - 1, end)).fetchall()
+                if len(rows) == 1 and not database.execute(
+                    "SELECT 1 FROM recordings WHERE communication = ?", rows[0]
+                ).fetchone():
+                    communication = rows[0][0]
+            inserted = database.execute("""
+                INSERT INTO recordings VALUES (?, ?, ?, ?) ON CONFLICT(path) DO NOTHING
+            """, (uuid4().hex, str(recording.path), utc_text(recording.started), communication)).rowcount
+            if inserted:
+                database.execute("UPDATE session_state SET unsaved = 1")
+            return bool(inserted)
+
+    def recording_links(self):
+        with self.connect() as database:
+            return dict(database.execute("""
+                SELECT communication, id FROM recordings
+                WHERE communication >= (SELECT coalesce(max(rowid), 0) - 499 FROM communications)
+            """))
+
+    def recording_path(self, identifier):
+        with self.connect() as database:
+            row = database.execute("SELECT path FROM recordings WHERE id = ?", (identifier,)).fetchone()
+        if row is None:
+            raise FileNotFoundError
+        return Path(row[0])
+
+    def export_contents(self):
+        with self.connect() as database:
+            database.execute("BEGIN")
+            recordings = database.execute(
+                "SELECT path, started, communication FROM recordings ORDER BY started, path"
+            ).fetchall()
+            return load_points(database), load_communications(database), recordings
+
+    def capture_paths(self):
+        with self.connect() as database:
+            return tuple(CaptureJournal(database).offsets())
 
     def has_unsaved_changes(self):
         with self.connect() as database:
@@ -326,6 +396,7 @@ class TrackingSession:
         with self.connect() as database:
             database.execute("DELETE FROM captures")
             database.execute("DELETE FROM points")
+            database.execute("DELETE FROM recordings")
             database.execute("DELETE FROM communications")
             database.executemany(INSERT_COMMUNICATION, map(communication_values, messages))
             database.executemany(INSERT_POINT, map(point_values, events))
@@ -363,7 +434,7 @@ class TrackingSession:
     def preserve(self):
         """Keep the current session before starting or opening another one."""
         with self.connect() as database:
-            if not database.execute("SELECT 1 FROM points UNION ALL SELECT 1 FROM communications LIMIT 1").fetchone():
+            if not database.execute("SELECT 1 FROM points UNION ALL SELECT 1 FROM communications UNION ALL SELECT 1 FROM recordings LIMIT 1").fetchone():
                 return
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
         self.save(self.path.parent / f"sessione-{stamp}.rtsession")

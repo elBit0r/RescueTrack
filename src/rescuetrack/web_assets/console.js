@@ -43,6 +43,8 @@ let revision;
 let logSignature;
 let logRows = [];
 let logSmsIds = [];
+let logAudioIds = [];
+const callPlayer = $("#call-player");
 let smsSenders = {};
 const readSmsKey = "rescuetrack-read-sms";
 let readSms = new Set(JSON.parse(localStorage.getItem(readSmsKey) ?? "[]"));
@@ -393,17 +395,18 @@ function updateSmsBadges() {
     }
 }
 
-function showLog(rows, kinds, smsIds) {
+function showLog(rows, kinds, smsIds, audioIds) {
     const select = filters.elements.kind;
     const selected = select.value;
     const options = [...new Set([...(selected ? [selected] : []), ...kinds])];
     select.replaceChildren(new Option("Tutti i tipi", ""), ...options.map(kind => new Option(kind, kind)));
     select.value = selected;
-    const signature = JSON.stringify([rows, smsIds]);
+    const signature = JSON.stringify([rows, smsIds, audioIds]);
     if (signature === logSignature) return;
     logSignature = signature;
     logRows = rows;
     logSmsIds = smsIds;
+    logAudioIds = audioIds;
     renderLogRows();
 }
 
@@ -430,12 +433,14 @@ function c2Measurements(coordinates) {
 
 function renderLogRows() {
     const focusedSms = document.activeElement?.closest("#log tr[data-sms-id]")?.dataset.smsId;
+    const focusedAudio = document.activeElement?.dataset.recording;
     let focusedButton;
     const fragment = document.createDocumentFragment();
     const smsColumn = visibleLogColumns.some(({index}) => index === 0) ? 0 : visibleLogColumns[0]?.index;
     for (const [rowIndex, row] of logRows.entries()) {
         const tr = document.createElement("tr");
         const smsId = logSmsIds[rowIndex];
+        const audioId = logAudioIds[rowIndex];
         const unread = smsId && !readSms.has(smsId);
         if (smsId) {
             tr.dataset.smsId = smsId;
@@ -461,6 +466,15 @@ function renderLogRows() {
                 if (index === 0) cell.textContent = "";
                 cell.prepend(status);
             }
+            if (audioId && index === smsColumn) {
+                const play = element("button", "▶");
+                play.type = "button";
+                play.dataset.recording = audioId;
+                play.title = "Riproduci chiamata";
+                play.setAttribute("aria-label", "Riproduci chiamata");
+                if (audioId === focusedAudio) focusedButton = play;
+                cell.append(" ", play);
+            }
             tr.append(cell);
         }
         fragment.append(tr);
@@ -469,7 +483,18 @@ function renderLogRows() {
     focusedButton?.focus({preventScroll: true});
 }
 
-log.addEventListener("click", event => {
+log.addEventListener("click", async event => {
+    const audioId = event.target.closest("button[data-recording]")?.dataset.recording;
+    if (audioId) {
+        callPlayer.src = "/api/recordings/" + audioId;
+        callPlayer.hidden = false;
+        try {
+            await callPlayer.play();
+        } catch (error) {
+            if (error.name !== "AbortError") sessionStatus.textContent = "Registrazione non riproducibile.";
+        }
+        return;
+    }
     const smsId = event.target.closest("tr.sms-unread")?.dataset.smsId;
     if (!smsId) return;
     readSms.add(smsId);
@@ -878,7 +903,12 @@ function showState(state) {
     stop.hidden = !start.hidden;
     start.disabled = channel.disabled = frequency.disabled = busy || !idle || state?.checkingDevices || diagnosing;
     stop.disabled = busy || !["starting", "active"].includes(current);
-    $("#new-session").disabled = $("#open-session").disabled = $("#export-session").disabled = busy || !state;
+    $("#new-session").disabled = $("#export-session").disabled = busy || !state;
+    const record = $("#record-audio");
+    const recording = Boolean(state?.recording);
+    record.disabled = busy || !state || current === "stopping" || state.checkingDevices;
+    record.setAttribute("aria-pressed", String(recording));
+    record.textContent = recording ? "Interrompi registrazione" : "Registra audio";
     $("#edit-channels").disabled = $("#edit-profiles").disabled = !state;
 
     updateReceiverControls();
@@ -1092,7 +1122,13 @@ async function refresh() {
         if (data.radios) showRadios(data.radios);
         revision = data.revision;
         smsSenders = data.sms;
-        showLog(data.log, data.kinds, data.logSmsIds);
+        if (latestState && latestState.sessionId !== data.sessionId) {
+            callPlayer.pause();
+            callPlayer.removeAttribute("src");
+            callPlayer.load();
+            callPlayer.hidden = true;
+        }
+        showLog(data.log, data.kinds, data.logSmsIds, data.logAudioIds);
         updateSmsBadges();
         showProviders(data.providers);
         showMapJob(data.mapJob);
@@ -1286,31 +1322,29 @@ $("#catalog-form").addEventListener("submit", async event => {
 });
 const sessionStatus = $("#session-status");
 
-async function changeSession(file) {
+async function changeSession() {
     await refresh();
     if (!latestState || confirmDialog.open || busy) return;
     const sessionId = latestState.sessionId;
-    const title = file ? "Carica sessione" : "Nuova sessione";
-    const description = file
-        ? `La copia «${file.name}» diventerà la sessione attiva.`
-        : "L’elenco delle radio, la mappa e il log delle comunicazioni ripartiranno vuoti.";
+    const title = "Nuova sessione";
+    const description = "L’elenco delle radio, la mappa e il log delle comunicazioni ripartiranno vuoti.";
     const reception = ["starting", "active"].includes(latestState.state)
         ? " Il ricevitore riprenderà automaticamente l’ascolto sulla stessa frequenza."
         : "";
     const unsaved = latestState.unsavedSession;
     const choice = await confirmAction(
-        title, description + reception + (unsaved ? " Vuoi salvare una copia della sessione corrente?" : ""),
-        unsaved ? "Salva e continua" : title, {offerDiscard: unsaved},
+        title, description + reception + (unsaved ? " Vuoi esportare la sessione corrente?" : ""),
+        unsaved ? "Esporta ZIP e continua" : title, {offerDiscard: unsaved},
     );
     if (!choice) return;
     const save = unsaved && choice === "yes";
-    sessionStatus.textContent = save ? "Salvataggio della sessione…" : title + "…";
-    const success = await command(file ? "/api/session/open" : "/api/session/new", file || {}, sessionStatus, {
+    sessionStatus.textContent = save ? "Preparazione dello ZIP…" : title + "…";
+    const success = await command("/api/session/new", {}, sessionStatus, {
         headers: {"X-Session-Action": save ? "save" : choice === "discard" ? "discard" : "continue",
                   "X-Session-Id": sessionId},
-        filename: save ? "sessione.rtsession" : undefined,
+        filename: save ? "sessione.zip" : undefined,
     });
-    if (success) sessionStatus.textContent = file ? `Sessione caricata da «${file.name}».` : "Nuova sessione avviata.";
+    if (success) sessionStatus.textContent = "Nuova sessione avviata.";
 }
 
 async function downloadFile(path, filename, options) {
@@ -1324,15 +1358,21 @@ async function downloadFile(path, filename, options) {
 }
 
 $("#new-session").addEventListener("click", () => changeSession());
-$("#open-session").addEventListener("click", () => $("#session-file").click());
-$("#session-file").addEventListener("change", async event => {
-    const file = event.target.files[0];
-    event.target.value = "";
-    if (file) await changeSession(file);
+$("#record-audio").addEventListener("click", async () => {
+    if (!latestState || busy) return;
+    const {recording, state, sessionId} = latestState;
+    sessionStatus.textContent = ["starting", "active"].includes(state)
+        ? "Riavvio del decoder per applicare la registrazione…" : "";
+    if (await command("/api/recording", {enabled: !recording}, sessionStatus, {
+        headers: {"X-Session-Id": sessionId},
+    })) {
+        sessionStatus.textContent = recording ? "Registrazione audio disattivata."
+            : "Registrazione audio attiva durante l’ascolto.";
+    }
 });
 $("#export-session").addEventListener("click", async () => {
     if (!await confirmAction("Esporta sessione",
-        "Lo ZIP contiene tutte le tracce e i waypoint della sessione in un unico file GPX e tutti gli SMS in un file CSV.",
+        "Lo ZIP contiene un GPX per radio, il log CSV e le registrazioni WAV completate.",
         "Scarica ZIP")) return;
     try {
         await downloadFile("/export/session.zip", "sessione.zip");

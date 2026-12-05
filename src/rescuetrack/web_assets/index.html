@@ -13,15 +13,12 @@
 </head>
 <body>
   <header>
-    <h1>RescueTrack</h1>
     <details id="console-menu">
       <summary data-icon="Menu">Menu</summary>
       <nav class="menu-panel" aria-label="Gestione console">
         <h2>Sessione di tracciamento</h2>
         <button id="new-session" data-icon="Nuovo" type="button" disabled>Nuova sessione</button>
-        <button id="open-session" data-icon="Apri" type="button" disabled>Carica sessione…</button>
-        <a id="save-session" data-icon="Salva" href="/export/session.rtsession" title="Scarica una copia riapribile della sessione (.rtsession)">Salva sessione come…</a>
-        <button id="export-session" data-icon="Salva" type="button" title="Scarica uno ZIP con tracce e waypoint in GPX e SMS in CSV" disabled>Esporta sessione…</button>
+        <button id="export-session" data-icon="Salva" type="button" title="Scarica GPX, log CSV e registrazioni WAV in uno ZIP" disabled>Esporta sessione…</button>
         <hr>
         <button id="receiver-settings" data-icon="Ricevitore" type="button">Impostazioni ricevitore</button>
         <button id="decoder-log" data-icon="Log" type="button">Log del decoder</button>
@@ -33,13 +30,13 @@
         <button id="about" type="button">About</button>
       </nav>
     </details>
-    <input id="session-file" type="file" accept=".rtsession" hidden>
     <form id="receiver">
       <select id="channel" aria-label="Canale di ricezione" disabled></select>
       <label id="manual-frequency">Frequenza (Hz) <input id="frequency" type="number" min="1" max="4294967295" step="1" required disabled></label>
       <button id="start" type="submit" disabled><span id="start-label">START</span></button>
       <button id="stop" type="button" hidden disabled><span id="stop-label">STOP</span></button>
     </form>
+    <button id="record-audio" type="button" aria-pressed="false" disabled>Registra audio</button>
     <div class="receiver-status" role="status" aria-atomic="true">
       <span id="receiver-dot"></span>
       <strong id="status">Connessione…</strong>
@@ -52,7 +49,7 @@
         <span id="online-count">–</span>
       </button>
       <time id="clock" aria-label="Ora locale"></time>
-      <img src="/rescuetrack.png" alt="" width="24" height="24">
+      <h1><img src="/rescuetrack.png" alt="" width="24" height="24"> RescueTrack</h1>
     </div>
   </header>
   <main>
@@ -93,6 +90,7 @@
           <a id="export-log" class="button" data-icon="Scarica" href="/export/log.csv">Esporta CSV</a>
         </div>
       </div>
+      <audio id="call-player" controls preload="none" aria-label="Registrazione della chiamata" hidden></audio>
       <form class="toolbar" id="filters">
         <label>ID radio <input name="radio" type="search" inputmode="numeric"></label>
         <label>Operatore <input name="name" type="search"></label>
@@ -271,7 +269,7 @@
     <h2 id="confirm-title"></h2>
     <div class="dialog-body" id="confirm-message"></div>
     <div class="toolbar dialog-actions">
-      <button id="discard-session" type="button" hidden>Continua senza salvare</button>
+      <button id="discard-session" type="button" hidden>Continua senza esportare</button>
       <button id="cancel-confirm" type="button" autofocus>Annulla</button>
       <button id="accept-confirm" class="primary" type="button">Conferma</button>
     </div>

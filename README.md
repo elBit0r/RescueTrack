@@ -23,7 +23,7 @@ Linux è la piattaforma di riferimento. Serve Python 3.11 o successivo. Per gene
 Esegui `./build_deb.sh` su un sistema con Bash, Python 3 e `dpkg-deb`. Lo script genera in `build/deb/` un pacchetto `rescuetrack` per Debian 13 AMD64 e uno per Ubuntu 26.04 AMD64. Scegli il file della tua distribuzione. Esempio per Ubuntu 26.04:
 
 ```bash
-sudo apt install ./build/deb/rescuetrack_0.2.3-3~ubuntu26.04.1_amd64.deb
+sudo apt install ./build/deb/rescuetrack_0.2.4-3~ubuntu26.04.1_amd64.deb
 ```
 
 ### Build su Raspberry Pi OS
@@ -36,8 +36,8 @@ Esempio per Raspberry Pi OS 13 ARM64:
 
 ```bash
 ./build_raspbian.sh victor@172.16.10.10
-scp build/deb/rescuetrack_0.2.3-3~rpi13u1_arm64.deb victor@172.16.10.10:
-ssh -t victor@172.16.10.10 'sudo apt install ./rescuetrack_0.2.3-3~rpi13u1_arm64.deb'
+scp build/deb/rescuetrack_0.2.4-3~rpi13u1_arm64.deb victor@172.16.10.10:
+ssh -t victor@172.16.10.10 'sudo apt install ./rescuetrack_0.2.4-3~rpi13u1_arm64.deb'
 ```
 
 ### Avvio manuale personale
@@ -118,11 +118,11 @@ La console web mostra le tracce e i waypoint della sessione attiva e gli ultimi 
 - **Aspetto.** Da **Menu → Aspetto** puoi scegliere il tema scuro o chiaro. Il browser ricorda la scelta.
 - **About.** Da **Menu → About** trovi il nome e il contatto email dell’autore.
 - **Registro accessi.** L’icona accanto all’orologio mostra quanti profili browser stanno aggiornando la console. Più schede dello stesso profilo contano come un client. Dopo 60 secondi senza aggiornamenti il client esce dal conteggio. Apri l’icona per vedere gli IP dei client online e consultare lo storico con data, ora, utente e IP rilevato dal server. Gli accessi con credenziali condivise riportano il nome configurato. Su loopback senza password compare **Accesso locale**. Lo storico è salvato in `web-access.sqlite3` nella cartella dati e resta disponibile dopo il riavvio.
-- **Suggerimenti al passaggio del mouse.** Sulla mappa, passa sopra CCR, Ricevitore, una radio o un waypoint GPX per identificarli. Nel log, i suggerimenti spiegano le misure da CCR e l’azione sugli SMS da leggere. Sono disponibili anche sui menu **⋯**, sui comandi di salvataggio ed esportazione della sessione e su **Scarica mappa offline** quando il download è disabilitato.
+- **Suggerimenti al passaggio del mouse.** Sulla mappa, passa sopra CCR, Ricevitore, una radio o un waypoint GPX per identificarli. Nel log, i suggerimenti spiegano le misure da CCR e l’azione sugli SMS da leggere. Sono disponibili anche sui menu **⋯**, sul comando di esportazione della sessione e su **Scarica mappa offline** quando il download è disabilitato.
 - **Pannelli.** Trascina il separatore verticale tra l’elenco radio e la mappa per cambiare la larghezza dell’elenco. Trascina il separatore orizzontale sopra il log per ripartire l’altezza tra mappa e log. Seleziona un separatore con `Tab` e spostalo con le frecce. Il browser ricorda le proporzioni. Nelle finestre strette i pannelli si impilano e il separatore orizzontale resta disponibile.
 - **Canali e anagrafica.** Da **Menu** apri **Gestione canali** o **Anagrafica ID** per importare ed esportare CSV. L’anteprima del CSV indica quali voci saranno aggiunte, aggiornate o rimosse. Premi **Salva** per applicarle. L’esportazione include le modifiche visibili nell’editor, anche quelle ancora da salvare. Il server salva i cataloghi in `catalog.json` nella cartella dati del TOML selezionato.
 - **Log ed esportazioni.** Filtra per ID mittente, operatore, tipo o testo. Le righe **Voce** e **SMS** mostrano l’ora di ricezione, l’ID di chi ha trasmesso e il **Destinatario** quando decodificato, per esempio `Gruppo 91` o `Radio 2135`. **Cerca** trova anche i destinatari. Usa **Colonne** per scegliere i campi della tabella. La selezione si applica subito e il browser la ricorda. **Ripristina predefinite** recupera la selezione iniziale. Per impostazione predefinita, ora GPS, velocità, direzione, quota, livello dBFS, SNR, RSSI e slot sono nascosti. **Distanza da CCR** mostra la distanza in linea d’aria in chilometri. **Azimut da CCR** mostra la direzione iniziale dal CCR verso le coordinate del rapporto, in gradi in senso orario dal nord geografico. I valori sono disponibili dopo aver impostato la posizione di CCR, per i rapporti con coordinate. **Esporta CSV** scarica le righe filtrate. Per scaricare traccia e waypoint di una radio, fai clic destro sul suo nome o premi **⋯**, poi scegli **Scarica GPX**. Da quel menu, **Modifica anagrafica ID…** apre la voce della radio e precompila l’ID se manca in anagrafica.
-- **Sessioni.** Apri **Menu → Sessione di tracciamento** per creare, salvare, caricare o esportare una sessione. Puoi cambiare sessione durante l’ascolto.
+- **Sessioni.** Apri **Menu → Sessione di tracciamento** per creare o esportare una sessione. Puoi cambiare sessione durante l’ascolto.
 - **Mappe offline.** Da **Menu → Gestione provider** scegli una fonte autorizzata per il download e, se necessario, imposta un URL XYZ dedicato. Inquadra la zona da zoom 12 in su, poi premi **Scarica mappa offline**. **Solo mappe locali** usa esclusivamente la cache del server. Il browser deve poter raggiungere il server RescueTrack anche quando la connessione a Internet è assente.
 
 ### Configurazione e ascolto
@@ -189,24 +189,21 @@ La rilettura di `decoder.log` recupera anche i waypoint degli SMS. Le nuove acqu
 
 ### Sessioni di tracciamento
 
-Una sessione raccoglie tracce, waypoint e SMS di tutte le radio. **STOP** interrompe la ricezione e **START** la riprende nella stessa sessione.
+Una sessione raccoglie tracce, waypoint, SMS e chiamate di tutte le radio. **STOP** interrompe la ricezione e **START** la riprende nella stessa sessione.
 
-- **Nuova sessione** svuota l’elenco radio, le tracce e i waypoint della sessione e il log delle comunicazioni. Se ci sono modifiche da salvare, puoi scaricare una copia, proseguire senza salvarla o annullare.
-- **Salva sessione come…** scarica una copia `.rtsession`. **Carica sessione…** riapre una copia (fino a 64 MiB) e ripristina le radio con posizioni o SMS, le tracce, i waypoint e il log di voce e SMS. La console chiede se salvare eventuali modifiche anche prima del caricamento.
-- **Esporta sessione…** scarica uno ZIP con un unico GPX che contiene tutte le tracce e i waypoint, e un CSV con tutti gli SMS, anche quelli senza coordinate.
-- Se il ricevitore è in ascolto, al cambio di sessione RescueTrack termina l’acquisizione corrente e la riavvia automaticamente sulla stessa frequenza. I dati elaborati durante la chiusura del decoder appartengono alla sessione precedente.
+- **Registra audio** abilita i WAV delle chiamate DMR per la sessione attiva con DSD-neo 2.13.0. All’avvio del server e dopo **Nuova sessione**, la registrazione è disattivata. Se modifichi l’opzione durante l’ascolto, il decoder si riavvia sulla stessa frequenza e la ricezione si interrompe brevemente. Con il ricevitore fermo, l’opzione si applica al prossimo **START**.
+- **▶** nel log riproduce una chiamata **Voce** quando DSD-neo ha finalizzato il WAV e RescueTrack l’ha associato alla riga. L’audio viene riprodotto dal browser.
+- **Esporta sessione…** scarica uno ZIP con un GPX per radio in `gpx/`, il CSV `comunicazioni.csv` con chiamate, SMS e rapporti GPS della sessione, e i WAV finalizzati in `audio/`, numerati in ordine di inizio. Nel CSV, **Audio** indica il file nello ZIP e le coordinate sono riportate sulle righe che le contengono. Le registrazioni senza un’associazione univoca hanno una riga dedicata.
+- **Nuova sessione** azzera il log, l’elenco radio e le tracce attive. Se ci sono modifiche, puoi esportare lo ZIP, continuare senza esportarlo o annullare. Se il ricevitore è in ascolto, riparte sulla stessa frequenza dopo la chiusura del decoder. I dati elaborati durante la chiusura appartengono alla sessione precedente.
 
-La sessione attiva e le copie datate si trovano in `~/RescueTrack/data/sessions/` con la configurazione predefinita. Con `--config` alternativo si trovano in `data/sessions/` accanto al TOML. Su Linux la console riserva la cartella e il database attivo al proprietario. Un blocco limita l’accesso alla sessione attiva a un server alla volta.
+La sessione attiva risiede sul server e viene riaperta all’avvio. La console offre l’esportazione ZIP per trasferire i dati sul PC. Su Linux la cartella della sessione e il database attivo sono riservati al proprietario. Un blocco limita l’accesso alla sessione attiva a un server alla volta.
 
-Il file `.rtsession` è una copia del database SQLite. Contiene punti GPS, waypoint, SMS, eventi voce e il registro di recupero dell’acquisizione con i percorsi dei file `positions.tsv` e gli offset già elaborati. Le copie precedenti a questa funzione possono contenere SMS senza destinatario. Il log mostra fino a 500 rapporti. Le nuove righe voce vengono rilevate dalle intestazioni DMR decodificate durante l’ascolto. L’archivio GPX per radio continua a essere aggiornato durante la ricezione.
-
-| Cosa vuoi conservare | Dove trovarlo |
+| Dati | Dove trovarli |
 | --- | --- |
-| Eventi visibili nel log della console | **Esporta CSV** nel pannello del log |
-| Posizioni e diagnostica originali del decoder | `data/raw/`, in una cartella per acquisizione |
-| Archivio GPS per radio | `~/RescueTrack/data/<ID>/<ID>.gpx` per il profilo personale predefinito, `data/gpx/<ID>/<ID>.gpx` accanto a un TOML alternativo e `/var/lib/rescuetrack/data/gpx/<ID>/<ID>.gpx` per il servizio di sistema. L’impostazione `gpx_dir` del TOML ha precedenza. |
-| Tutte le tracce e i waypoint, più gli SMS | **Menu → Sessione di tracciamento → Esporta sessione…** |
-| Una copia riapribile della sessione | **Menu → Sessione di tracciamento → Salva sessione come…** |
+| Ultimi rapporti della console (fino a 500) | **Esporta CSV** nel pannello del log |
+| Posizioni, diagnostica e WAV originali | `data/raw/capture-*/`, con i WAV in `calls/`. I WAV restano sul server dopo l’export e il cambio di sessione. |
+| Archivio GPS per radio | `~/RescueTrack/data/<ID>/<ID>.gpx` per il profilo predefinito, `data/gpx/<ID>/<ID>.gpx` accanto a un TOML alternativo e `/var/lib/rescuetrack/data/gpx/<ID>/<ID>.gpx` per il servizio di sistema. L’impostazione `gpx_dir` ha precedenza. |
+| Copia esportabile di tracce, log e audio | **Menu → Sessione di tracciamento → Esporta sessione…** |
 
 ## Comandi da terminale
 
