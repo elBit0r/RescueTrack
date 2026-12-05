@@ -2,6 +2,9 @@ from dataclasses import dataclass
 from hashlib import sha256
 from urllib.parse import urlsplit
 
+DEFAULT_CACHE_MB = 500
+MAX_CACHE_MB = 1_000_000
+
 
 def public_osm(url):
     host = (urlsplit(url).hostname or "").lower().rstrip(".")
@@ -31,6 +34,8 @@ class MapSource:
     attribution_url: str
     offline_url: str = ""
     authorized: bool = False
+    cache_mb: int = DEFAULT_CACHE_MB
+    is_default: bool = False
 
     @property
     def download_url(self):
@@ -64,5 +69,5 @@ DEFAULT_MAPS = (
     MapSource("opentopomap", "OpenTopoMap", "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png", 17,
               "© OpenTopoMap (CC BY-SA) · © OpenStreetMap · © SRTM", "https://opentopomap.org"),
     MapSource("freemap", "FreeMap", "https://outdoor.tiles.freemap.sk/{z}/{x}/{y}", 18,
-              "© Freemap Slovakia · © OpenStreetMap", "https://www.freemap.sk"),
+              "© Freemap Slovakia · © OpenStreetMap", "https://www.freemap.sk", is_default=True),
 )

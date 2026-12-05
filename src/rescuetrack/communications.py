@@ -2,7 +2,7 @@
 HEADERS = (
     "Icona", "Ricezione", "ID radio", "Operatore", "Coordinate",
     "Ora GPS (UTC)", "Velocità (km/h)", "Direzione (°)", "Quota (m)",
-    "Livello (dBFS)", "SNR (dB)", "RSSI (dBm)", "Dati",
+    "Livello (dBFS)", "SNR (dB)", "RSSI (dBm)", "Destinatario", "Slot", "Dati",
 )
 
 
@@ -16,6 +16,13 @@ def metadata(event):
             event.signal_dbfs, event.snr_db, event.rssi)
 
 
+def recipient(event):
+    if event.target_id is None:
+        return "Sconosciuto" if event.kind == "Voce" else ""
+    label = {"group": "Gruppo", "radio": "Radio"}.get(event.target_kind)
+    return f"{label} {event.target_id}" if label else str(event.target_id)
+
+
 def values(event, name):
     point = ", ".join(f"{value:.6f}" for value in event.coordinates) if event.coordinates else ""
     gps_time, *measurements = metadata(event)
@@ -23,7 +30,7 @@ def values(event, name):
         event.kind, timestamp(event.received_at_utc), str(event.radio_id or ""), name, point,
         gps_time.strftime("%d/%m/%Y %H:%M:%S") if gps_time is not None else "",
         *(f"{value:.6f}".rstrip("0").rstrip(".") if value is not None else "" for value in measurements),
-        event.data,
+        recipient(event), str(event.slot or ""), event.data,
     )
 
 

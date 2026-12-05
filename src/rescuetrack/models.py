@@ -35,6 +35,9 @@ class Communication:
     gps_time_utc: datetime | None = None
     signal_dbfs: float | None = None
     snr_db: float | None = None
+    target_id: int | None = None
+    target_kind: str | None = None
+    slot: int | None = None
 
     @property
     def coordinates(self) -> tuple[Decimal, Decimal] | None:

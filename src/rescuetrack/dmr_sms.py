@@ -9,7 +9,7 @@ from .xml_text import xml_text
 
 
 HEADER = re.compile(
-    r"Slot (\d+) Data Header - (?:Group|Indiv) - Short Data: Defined - "
+    r"Slot ([12]) Data Header - (Group|Indiv) - Short Data: Defined - "
     r"(?:Response Requested - )?Source: (\d+) Target: (\d+)"
 )
 FORMAT = re.compile(r"SD:D .*?PADb (\d+) - FMT 15 \[UTF-16LE\]")
@@ -84,13 +84,15 @@ class ShortDataSms:
         return None
 
     def event(self, message, received):
-        _, source, target = map(int, self.header.groups())
+        slot, address, source, target = self.header.groups()
+        source, target = int(source), int(target)
         self.reset()
-        if not (0 < source <= 0xFFFFFF and received is not None):
+        if not (0 < source <= 0xFFFFFF and 0 <= target <= 0xFFFFFF and received is not None):
             return None
         message = xml_text(message)
         coords = sms_coordinates(message)
         position = Position(source, *coords, received, sms_text=message) if coords else None
         return Communication(source, received, "SMS", message, position=position,
                              source_log=f"DMR Short Data · {source} → {target}",
-                             waypoint=position is not None)
+                             waypoint=position is not None, target_id=target or None,
+                             target_kind="group" if address == "Group" else "radio", slot=int(slot))

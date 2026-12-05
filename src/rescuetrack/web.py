@@ -16,19 +16,20 @@ from pathlib import Path
 from shutil import copyfileobj, which
 from sqlite3 import Error as SQLiteError
 from tempfile import TemporaryDirectory, TemporaryFile
-from threading import Event, Lock, Thread
+from threading import Event, RLock, Thread
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 from xml.etree.ElementTree import ParseError
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from .capture import capture
 from .catalog import Catalog, Channel, Profile, validate_records
-from .communications import HEADERS, matches, values
+from .communications import HEADERS, matches, recipient, values
 from .config import Config, RECEIVER_FIELDS, data_directory, initialize_storage, validate_receiver
 from .decoder_diagnostics import ANSI_COLOR
 from .file_lock import file_lock
 from .gpx_reader import read_overlay
-from .gpx_writer import export_operator
+from .gpx_writer import export_operator, export_session
 from .models import Communication
 from .receiver import probe_devices
 from .records_csv import parse_records, render_records
@@ -81,13 +82,16 @@ class Console:
         self.session = session
         self.catalog = catalog
         self.maps = maps
-        self.lock = Lock()
+        self.lock = RLock()
+        self.switching_session = False
+        self.session_id = uuid4().hex
         self.thread = None
         self.closing = False
         self.stop_requested = Event()
         self.state = "stopped"
         self.message = ""
-        self.log = deque(maxlen=500)
+        self.log = deque(((event, uuid4().hex if event.kind == "SMS" else None)
+                          for event in session.communications(500)), maxlen=500)
         self.instance = uuid4().hex
         self.revision = 0
 
@@ -107,6 +111,8 @@ class Console:
                 frequency = records["default_frequency"]
             result = {
                 "state": self.state,
+                "unsavedSession": self.session.has_unsaved_changes(),
+                "sessionId": self.session_id,
                 "message": self.message,
                 "frequency": frequency,
                 "log": [row for row, _ in rows],
@@ -177,18 +183,77 @@ class Console:
         records = validate_records(key, payload.get("records"))
         with self.lock:
             self.catalog.store(key, records, previous=payload.get("previous"),
-                               default_frequency=payload.get("default_frequency", ...))
+                               default_frequency=payload.get("default_frequency", ...),
+                               auto_listen=payload.get("auto_listen", ...))
             self.revision += 1
 
-    def change_session(self, source=None):
+    def save_session(self, destination):
         with self.lock:
-            if self.thread is not None or self.closing:
-                raise ValueError("Ferma l’acquisizione prima di cambiare sessione.")
-            events = self.session.read(source) if source else []
-            self.session.preserve()
-            self.session.replace(events)
-            self.revision += 1
-            self.message = "Sessione aperta" if source else "Nuova sessione"
+            self.session.save_current(destination)
+
+    def export_session(self, destination):
+        with self.lock:
+            operators = operators_for(self.session.events())
+            messages = self.session.sms()
+            names = {profile["radio_id"]: profile["name"] for profile in self.catalog.read()["profiles"]}
+        gpx = destination.with_name("tracce-e-waypoint.gpx")
+        export_session(gpx, [
+            (names.get(radio, f"Radio {radio}"), operator.track, operator.waypoints)
+            for radio, operator in operators.items()
+        ])
+        with io.StringIO(newline="") as stream, ZipFile(destination, "w", ZIP_DEFLATED) as archive:
+            writer = csv.writer(stream)
+            writer.writerow(("Ricezione (UTC)", "ID radio", "Operatore", "SMS", "Destinatario", "Slot"))
+            writer.writerows(
+                (event.received_at_utc.isoformat() if event.received_at_utc else "",
+                 event.radio_id, names.get(event.radio_id, ""), event.data, recipient(event), event.slot)
+                for event in messages
+            )
+            archive.write(gpx, gpx.name)
+            archive.writestr("sms.csv", stream.getvalue().encode("utf-8-sig"))
+
+    def change_session(self, source=None, *, discard=False, destination=None, expected=None):
+        events, messages = self.session.read_contents(source) if source else ([], [])
+        with self.lock:
+            if self.switching_session or self.closing:
+                raise ValueError("Cambio di sessione o chiusura della console già in corso.")
+            if expected is not None and expected != self.session_id:
+                raise ValueError("La sessione attiva è cambiata. Riapri il comando dal menu.")
+            self.switching_session = True
+            thread = self.thread
+            resume = thread is not None and not self.stop_requested.is_set()
+            frequency = self.config.frequency_hz
+            if resume:
+                self.stop()
+        try:
+            if thread is not None:
+                thread.join()
+            with self.lock:
+                if self.closing:
+                    raise ValueError("Chiusura della console in corso.")
+                if destination is not None:
+                    self.session.save(destination)
+                    self.session.preserve()
+                elif not discard and self.session.has_unsaved_changes():
+                    self.session.preserve()
+                self.session.replace(events, messages)
+                self.log.clear()
+                self.log.extend((event, uuid4().hex if event.kind == "SMS" else None)
+                                for event in messages[-self.log.maxlen:])
+                self.session_id = uuid4().hex
+                self.revision += 1
+        finally:
+            with self.lock:
+                self.switching_session = False
+                if resume and not self.closing:
+                    try:
+                        self.start(frequency)
+                    except (ValueError, RuntimeError) as error:
+                        self.state = "error"
+                        self.message = str(error)
+        with self.lock:
+            if self.state != "error":
+                self.message = "Sessione caricata" if source else "Nuova sessione"
 
     def receiver_status(self):
         with self.lock:
@@ -199,14 +264,14 @@ class Console:
     def store_receiver(self, payload):
         settings = validate_receiver(payload)
         with self.lock:
-            if self.thread is not None or self.checking_devices or self.closing:
+            if self.thread is not None or self.switching_session or self.checking_devices or self.closing:
                 raise ValueError("Ferma il ricevitore e attendi la fine della diagnostica.")
             save_preferences(self.receiver_preferences, settings)
             self.config = replace(self.config, **settings)
 
     def list_devices(self):
         with self.lock:
-            if self.thread is not None or self.checking_devices or self.closing:
+            if self.thread is not None or self.switching_session or self.checking_devices or self.closing:
                 raise ValueError("Ferma il ricevitore e attendi la fine della diagnostica.")
             self.devices_done.clear()
             config = self.config
@@ -239,12 +304,23 @@ class Console:
         except FileNotFoundError:
             return {"name": None, "output": ""}
 
+    def start_if_configured(self):
+        records = self.catalog.read()
+        if records["auto_listen"] is not True:
+            return
+        frequency = records["default_frequency"] or self.configured_frequency
+        try:
+            self.start(frequency)
+        except ValueError as error:
+            self.state = "error"
+            self.message = f"Avvio automatico del ricevitore: {error}"
+
     def start(self, frequency):
         with self.lock:
             if self.closing:
                 raise ValueError("Chiusura della console in corso.")
-            if self.thread is not None:
-                raise ValueError("Acquisizione già in corso.")
+            if self.thread is not None or self.switching_session:
+                raise ValueError("Acquisizione o cambio sessione già in corso.")
             if self.checking_devices:
                 raise ValueError("Attendi la fine della diagnostica.")
             if type(frequency) is not int or not 1 <= frequency <= 2**32 - 1:
@@ -287,8 +363,10 @@ class Console:
             if isinstance(event, Communication):
                 evicted_sms = len(self.log) == self.log.maxlen and self.log[0][1]
                 sms_id = uuid4().hex if event.kind == "SMS" else None
+                if event.kind in ("SMS", "Voce"):
+                    self.session.append_communication(event)
                 self.log.append((event, sms_id))
-                if event.position or sms_id or evicted_sms:
+                if event.position or event.kind in ("SMS", "Voce") or evicted_sms:
                     self.revision += 1
             elif event.state == "tracking_reconciled":
                 self.revision += 1
@@ -410,9 +488,13 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/export/session.rtsession":
                 with TemporaryDirectory() as directory:
                     destination = Path(directory) / "sessione.rtsession"
-                    with console.lock:
-                        console.session.save(destination)
+                    console.save_session(destination)
                     self.download(destination, "application/octet-stream")
+            elif path == "/export/session.zip":
+                with TemporaryDirectory() as directory:
+                    destination = Path(directory) / "sessione.zip"
+                    console.export_session(destination)
+                    self.download(destination, "application/zip")
             elif path.startswith("/export/gpx/"):
                 radio = path.removeprefix("/export/gpx/")
                 if not radio.isascii() or not radio.isdecimal() or len(radio) > 8:
@@ -444,18 +526,30 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("Richiesta non valida.")
         return payload
 
-    def open_session(self, console):
-        remaining = self.body_size(64 * 1024 * 1024, "application/octet-stream")
+    def change_session(self, console, *, upload):
+        choice = self.headers.get("X-Session-Action")
         with TemporaryDirectory() as directory:
-            path = Path(directory) / "import.rtsession"
-            with path.open("wb") as stream:
-                while remaining:
-                    block = self.rfile.read(min(remaining, 64 * 1024))
-                    if not block:
-                        raise ValueError("Caricamento della sessione incompleto.")
-                    stream.write(block)
-                    remaining -= len(block)
-            console.change_session(path)
+            path = None
+            if upload:
+                path = Path(directory) / "import.rtsession"
+                self.receive_session_file(path)
+            destination = Path(directory) / "sessione.rtsession" if choice == "save" else None
+            console.change_session(path, discard=choice == "discard", destination=destination,
+                                   expected=self.headers.get("X-Session-Id"))
+            if destination is not None:
+                self.download(destination, "application/octet-stream")
+            else:
+                self.json({"ok": True})
+
+    def receive_session_file(self, path):
+        remaining = self.body_size(64 * 1024 * 1024, "application/octet-stream")
+        with path.open("wb") as stream:
+            while remaining:
+                block = self.rfile.read(min(remaining, 64 * 1024))
+                if not block:
+                    raise ValueError("Caricamento della sessione incompleto.")
+                stream.write(block)
+                remaining -= len(block)
 
     def catalog_csv(self, key, action):
         profiles = key == "profiles"
@@ -496,10 +590,12 @@ class Handler(BaseHTTPRequestHandler):
                 console.stop()
             elif self.path in {"/api/channels", "/api/profiles"}:
                 console.store_records(self.path.removeprefix("/api/"), self.json_body(CATALOG_BODY_LIMIT))
-            elif self.path == "/api/session/new":
-                console.change_session()
-            elif self.path == "/api/session/open":
-                self.open_session(console)
+            elif self.path in {"/api/session/new", "/api/session/open"}:
+                upload = self.path.endswith("/open")
+                if not upload:
+                    self.json_body(1024)
+                self.change_session(console, upload=upload)
+                return
             elif self.path == "/api/receiver":
                 console.store_receiver(self.json_body(1024))
             elif self.path == "/api/decoder/devices":
@@ -566,6 +662,7 @@ def run(config_path, bind, port, password_file):
 
             previous = signal(SIGTERM, interrupt)
             try:
+                console.start_if_configured()
                 host = config.web_hostname or (f"[{bind}]" if bind.version == 6 else str(bind))
                 print(f"RescueTrack Web · https://{host}:{server.server_port}", flush=True)
                 notify_socket = os.environ.get("NOTIFY_SOCKET")

@@ -1,4 +1,5 @@
 from dataclasses import replace
+from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -71,6 +72,7 @@ class ConsoleEventTests(unittest.TestCase):
         DsdNeoDiagnostics(BytesIO(capture(observed) + capture(packet.hex(), 32))).poll(events.append)
         plain, located = events
         self.assertEqual((plain.kind, plain.data, plain.radio_id), ("SMS", "IN USCITA", 123458))
+        self.assertEqual((plain.target_id, plain.target_kind, plain.slot), (654321, "group", 1))
         self.assertIsNone(plain.position)
         self.assertTrue(located.waypoint)
         self.assertEqual(tuple(map(str, located.coordinates)), ("45.12", "7.33"))
@@ -86,6 +88,35 @@ class ConsoleEventTests(unittest.TestCase):
             waypoint = root.find(tag("wpt"))
             self.assertEqual(waypoint.findtext(tag("desc")), message)
             self.assertEqual(waypoint.findtext(tag("sym")), "Letter")
+
+    def test_voice_link_control_separates_transmissions_and_slots(self):
+        source = BytesIO((
+            "23:59:59 Sync: +DMR MS/DM MODE/MONO | Color Code=01 | VLC\n"
+            " SLOT 1 TGT=91 SRC=1234 FLCO=0x00 FID=0x00 SVC=0x00 Group Call\n"
+            " SLOT 1 TGT=91 SRC=1234 Group Call\n"
+            "00:00:00 Sync: +DMR [SLOT1] slot2 | Color Code=01 | VC1*\n"
+            " SLOT 1 TGT=91 SRC=1234 Group Call\n"
+            "00:00:00 Sync: +DMR slot1 [SLOT2] | Color Code=01 | VLC\n"
+            " SLOT 2 TGT=2135 SRC=1234 FLCO=0x03 FID=0x00 SVC=0x00 Private Call\n"
+            "00:00:00 Sync: +DMR [SLOT1] slot2 | Color Code=01 | TLC\n"
+            " SLOT 1 TGT=91 SRC=1234 Group Call\n"
+            "00:00:00 Sync: +DMR [SLOT1] slot2 | Color Code=01 | VLC\n"
+            " SLOT 1 TGT=91 SRC=1234 Group Call\n"
+            "00:00:00 Sync: +DMR slot1 [SLOT2] | Color Code=01 | TLC\n"
+            " SLOT 2 TGT=777 SRC=999 Private Call\n"
+        ).encode())
+        events = []
+        DsdNeoDiagnostics(source, started_at=datetime(2026, 11, 30, 23, 58, tzinfo=UTC)).poll(events.append)
+        self.assertEqual([(e.radio_id, e.target_id, e.target_kind, e.slot) for e in events],
+                         [(1234, 91, "group", 1), (1234, 2135, "radio", 2), (1234, 91, "group", 1)])
+        self.assertEqual(events[1].received_at_utc, datetime(2026, 12, 1, tzinfo=UTC))
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "active.sqlite3"
+            session = TrackingSession(path)
+            for event in events:
+                session.append_communication(event)
+            self.assertEqual(TrackingSession(path).communications(),
+                             [replace(event, source_log=None) for event in events])
 
     def test_diagnostics_enrich_matching_locn_and_keep_rf_peak_separate(self):
         source = BytesIO((

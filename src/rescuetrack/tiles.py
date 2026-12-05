@@ -1,4 +1,5 @@
 """Tile cache and offline map downloads."""
+from collections import OrderedDict
 from http.client import HTTPException
 import logging
 import math
@@ -34,6 +35,27 @@ def tile_path(directory, provider, tile):
     return directory / provider / str(z) / str(x) / str(y)
 
 
+class TileCache:
+    def __init__(self, directory, source):
+        self.limit = source.cache_mb * 1_000_000
+        entries = []
+        for root in directory.glob(source.key + "-" + "[0-9a-f]" * 24):
+            for path in root.glob("[0-9]*/[0-9]*/[0-9]*"):
+                if path.is_file() and all(part.isdecimal() for part in path.relative_to(root).parts):
+                    info = path.stat()
+                    entries.append((info.st_mtime_ns, path, info.st_size))
+        self.evictable = OrderedDict((path, size) for _, path, size in sorted(entries))
+        self.used = sum(self.evictable.values())
+
+    def make_room(self, additional=0, protected=0):
+        if protected > self.limit:
+            raise ValueError("La vista supera il limite della cache. Aumenta la cache o riduci l’area.")
+        while self.used + additional > self.limit and self.evictable:
+            path = next(iter(self.evictable))
+            path.unlink(missing_ok=True)
+            self.used -= self.evictable.pop(path)
+
+
 def view_tiles(pixels, zoom):
     left, top, right, bottom = pixels
     world = 2 ** zoom
@@ -64,12 +86,18 @@ def download_tiles(directory, source, tiles, user_agent, next_request_at, cancel
         if not source.authorized:
             raise ValueError("Il download della fonte non è autorizzato.")
         source.validate()
+        cache = TileCache(directory, source)
+        cache.make_room()
         opener = build_opener(TileRedirect())
+        protected = 0
         for index, tile in enumerate(tiles, 1):
             if cancelled.is_set():
                 break
             path = tile_path(directory, source.cache_key, tile)
-            if not tile_is_current(path, cutoff, valid):
+            old_size = cache.evictable.pop(path, 0)
+            if tile_is_current(path, cutoff, valid):
+                protected += old_size
+            else:
                 z, x, y = tile
                 request = Request(source.download_url.format(s="abc"[(x + y) % 3], z=z, x=x, y=y),
                                   headers={"User-Agent": user_agent})
@@ -81,6 +109,7 @@ def download_tiles(directory, source, tiles, user_agent, next_request_at, cancel
                     data = response.read(MAX_TILE_BYTES + 1)
                 if len(data) > MAX_TILE_BYTES or not valid(data):
                     raise ValueError("Il provider ha restituito un tassello non valido.")
+                cache.make_room(len(data) - old_size, protected + len(data))
                 path.parent.mkdir(parents=True, exist_ok=True)
                 with NamedTemporaryFile(dir=path.parent, delete=False) as temporary:
                     temporary_path = Path(temporary.name)
@@ -90,6 +119,8 @@ def download_tiles(directory, source, tiles, user_agent, next_request_at, cancel
                         temporary_path.replace(path)
                     finally:
                         temporary_path.unlink(missing_ok=True)
+                cache.used += len(data) - old_size
+                protected += len(data)
             progress(index)
     except (HTTPException, OSError, ValueError) as exc:
         logging.warning("Download cartografia %s: %s", source.key, exc)

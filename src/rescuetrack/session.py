@@ -13,7 +13,7 @@ from .models import Communication, Position
 from .tracking import point_key
 
 
-SESSION_VERSION = 4
+SESSION_VERSION = 6
 ACTIVE_NAME = "session-active.sqlite3"
 CREATE_POINTS = """
 CREATE TABLE points (
@@ -47,6 +47,59 @@ CREATE TABLE captures (
     committed_offset INTEGER NOT NULL DEFAULT 0
 )
 """
+
+
+CREATE_SMS = """
+CREATE TABLE sms (radio INTEGER, received TEXT, data TEXT NOT NULL, latitude TEXT, longitude TEXT)
+"""
+INSERT_COMMUNICATION = """
+INSERT INTO communications (radio, received, data, latitude, longitude, kind, target, target_kind, slot)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+"""
+
+
+def communication_values(event):
+    latitude, longitude = event.coordinates or (None, None)
+    return (event.radio_id, utc_text(event.received_at_utc) if event.received_at_utc else None,
+            event.data, decimal_text(latitude), decimal_text(longitude),
+            event.kind, event.target_id, event.target_kind, event.slot)
+
+
+def load_communications(database, *, limit=None, sms_only=False, legacy=False):
+    if legacy:
+        query = "SELECT radio, received, data, latitude, longitude, 'SMS', NULL, NULL, NULL FROM sms ORDER BY rowid"
+        params = ()
+    else:
+        columns = "radio, received, data, latitude, longitude, kind, target, target_kind, slot"
+        where = " WHERE kind = 'SMS'" if sms_only else ""
+        query = f"SELECT {columns} FROM communications{where} ORDER BY rowid"
+        params = ()
+        if limit is not None:
+            query = (f"SELECT {columns} FROM (SELECT rowid, * FROM communications{where} "
+                     "ORDER BY rowid DESC LIMIT ?) ORDER BY rowid")
+            params = (limit,)
+    messages = []
+    for radio, received, data, lat, lon, kind, target, target_kind, slot in database.execute(query, params):
+        if (not isinstance(data, str) or (radio is not None and (type(radio) is not int or not 0 <= radio <= 0xFFFFFF))
+                or (received is not None and not isinstance(received, str)) or (lat is None) != (lon is None)):
+            raise ValueError("La sessione contiene una comunicazione non valida.")
+        if (kind not in ("SMS", "Voce") or
+                (target is not None and (type(target) is not int or not 1 <= target <= 0xFFFFFF)) or
+                target_kind not in (None, "group", "radio") or slot not in (None, 1, 2)):
+            raise ValueError("La sessione contiene metadati DMR non validi.")
+        stamp = datetime.fromisoformat(received) if received is not None else None
+        coordinates = None
+        if lat is not None:
+            latitude, longitude = Decimal(lat), Decimal(lon)
+            if not (latitude.is_finite() and -90 <= latitude <= 90
+                    and longitude.is_finite() and -180 <= longitude <= 180):
+                raise ValueError("La sessione contiene coordinate SMS non valide.")
+            coordinates = latitude, longitude
+        if stamp is not None and stamp.utcoffset() is None:
+            raise ValueError("La sessione contiene un SMS senza fuso orario.")
+        messages.append(Communication(radio, stamp, kind, data, anonymous_coordinates=coordinates,
+                                      target_id=target, target_kind=target_kind, slot=slot))
+    return messages
 
 
 def prepare_session_directory(directory: Path) -> None:
@@ -95,7 +148,7 @@ def decimal_text(value):
 
 def load_points(database):
     version = database.execute("PRAGMA user_version").fetchone()[0]
-    if version not in (1, 2, 3, SESSION_VERSION):
+    if version not in (1, 2, 3, 4, 5, SESSION_VERSION):
         raise ValueError("Formato della sessione non riconosciuto.")
     events = []
     query = SELECT_POINTS.format(sms_text="NULL" if version == 1 else "sms_text",
@@ -199,12 +252,35 @@ class TrackingSession:
                 database.execute(CREATE_POINTS)
             elif version == 1:
                 database.execute("ALTER TABLE points ADD COLUMN sms_text TEXT")
-            elif version not in (2, 3, SESSION_VERSION):
+            elif version not in (2, 3, 4, 5, SESSION_VERSION):
                 raise ValueError("Versione della sessione attiva non supportata.")
             if version < 3:
                 database.execute(CREATE_CAPTURES)
             if 0 < version < 4:
                 database.execute("ALTER TABLE points ADD COLUMN embedded_gps INTEGER NOT NULL DEFAULT 0")
+            if version < 5:
+                database.execute(CREATE_SMS)
+                if version:
+                    database.execute(
+                        "INSERT INTO sms SELECT radio, received, sms_text, latitude, longitude "
+                        "FROM points WHERE sms_text IS NOT NULL AND sms_text != '' ORDER BY rowid"
+                    )
+                database.execute("CREATE TABLE session_state (unsaved INTEGER NOT NULL)")
+                database.execute(
+                    "INSERT INTO session_state SELECT EXISTS(SELECT 1 FROM points UNION ALL SELECT 1 FROM sms)"
+                )
+                for table, action in (("points", "INSERT"), ("points", "UPDATE"),
+                                      ("points", "DELETE"), ("sms", "INSERT")):
+                    database.execute(
+                        f"CREATE TRIGGER {table}_{action.lower()}_unsaved AFTER {action} ON {table} "
+                        "BEGIN UPDATE session_state SET unsaved = 1 WHERE unsaved = 0; END"
+                    )
+            if version < 6:
+                database.execute("ALTER TABLE sms RENAME TO communications")
+                database.execute("ALTER TABLE communications ADD COLUMN kind TEXT NOT NULL DEFAULT 'SMS'")
+                database.execute("ALTER TABLE communications ADD COLUMN target INTEGER")
+                database.execute("ALTER TABLE communications ADD COLUMN target_kind TEXT")
+                database.execute("ALTER TABLE communications ADD COLUMN slot INTEGER")
             if version != SESSION_VERSION:
                 database.execute(f"PRAGMA user_version = {SESSION_VERSION}")
 
@@ -221,18 +297,54 @@ class TrackingSession:
         with self.connect() as database:
             return load_points(database)
 
-    def replace(self, events):
+    def sms(self, limit=None):
+        with self.connect() as database:
+            return load_communications(database, limit=limit, sms_only=True)
+
+    def communications(self, limit=None):
+        with self.connect() as database:
+            return load_communications(database, limit=limit)
+
+    def append_communication(self, event):
+        with self.connect() as database:
+            database.execute(INSERT_COMMUNICATION, communication_values(event))
+            if event.position is not None:
+                database.execute(INSERT_POINT, point_values(event))
+
+    def has_unsaved_changes(self):
+        with self.connect() as database:
+            return bool(database.execute("SELECT unsaved FROM session_state").fetchone()[0])
+
+    def save_current(self, destination: Path):
+        with self.connect() as database:
+            # Hold the writer reservation across the backup and the saved marker.
+            database.execute("BEGIN IMMEDIATE")
+            self.save(destination)
+            database.execute("UPDATE session_state SET unsaved = 0")
+
+    def replace(self, events, messages=()):
         with self.connect() as database:
             database.execute("DELETE FROM captures")
             database.execute("DELETE FROM points")
+            database.execute("DELETE FROM communications")
+            database.executemany(INSERT_COMMUNICATION, map(communication_values, messages))
             database.executemany(INSERT_POINT, map(point_values, events))
+            database.execute("UPDATE session_state SET unsaved = 0")
 
     def read(self, source: Path):
+        events, _ = self.read_contents(source)
+        return events
+
+    def read_contents(self, source: Path):
         if source.resolve() == self.path.resolve() or source.name == ACTIVE_NAME:
             raise ValueError("Selezionare un file di sessione salvato.")
         with closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as database:
             database.execute("PRAGMA trusted_schema = OFF")
-            return load_points(database)
+            events = load_points(database)
+            version = database.execute("PRAGMA user_version").fetchone()[0]
+            messages = (load_communications(database, legacy=version == 5) if version >= 5
+                        else [event for event in events if event.kind == "SMS"])
+            return events, messages
 
     def save(self, destination: Path):
         if destination.resolve() == self.path.resolve() or destination.name == ACTIVE_NAME:
@@ -251,7 +363,7 @@ class TrackingSession:
     def preserve(self):
         """Keep the current session before starting or opening another one."""
         with self.connect() as database:
-            if not database.execute("SELECT 1 FROM points LIMIT 1").fetchone():
+            if not database.execute("SELECT 1 FROM points UNION ALL SELECT 1 FROM communications LIMIT 1").fetchone():
                 return
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
         self.save(self.path.parent / f"sessione-{stamp}.rtsession")

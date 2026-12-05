@@ -16,6 +16,8 @@
     --sms-unread-bg: #533918;
     --sms-ink: #ffe9bf;
     --sms-accent: #ffc461;
+    --receiver-active: #5ddeaa;
+    --receiver-error-bg: #462723;
     background: var(--surface);
     color: var(--ink);
 }
@@ -36,6 +38,8 @@
     --sms-unread-bg: #ffe4aa;
     --sms-ink: #492c08;
     --sms-accent: #874b00;
+    --receiver-active: #126545;
+    --receiver-error-bg: #ffe4df;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -48,9 +52,11 @@ header, form, .toolbar, .receiver-status {
 }
 header, .toolbar { padding: .35rem .6rem; border-bottom: 1px solid var(--border); }
 header { flex: none; --receiver-color: #8592a0; }
-header[data-state="active"] { --receiver-color: #39b988; }
-header[data-state="starting"], header[data-state="stopping"] { --receiver-color: #e0a42a; }
-header[data-state="error"] { --receiver-color: #e46b67; }
+header[data-state="active"] { --receiver-color: var(--receiver-active); }
+header:is([data-state="stopped"], [data-state="starting"], [data-state="stopping"]) {
+    --receiver-color: var(--sms-accent);
+}
+header[data-state="error"] { --receiver-color: var(--error); }
 h1 { display: flex; align-items: center; gap: .4rem; margin: 0 .4rem 0 0; font-size: 1rem; }
 h2 { margin: 0; font-size: 1rem; }
 input, button, select, textarea, .button, summary {
@@ -67,14 +73,30 @@ input, textarea { width: 10rem; max-width: 100%; }
 #frequency { width: 8.5rem; }
 button:enabled, summary { cursor: pointer; }
 button:disabled, input:disabled, select:disabled { opacity: .6; }
+#download-map:disabled { pointer-events: none; }
 button:enabled:hover, .button:hover, select:enabled:hover, summary:hover { border-color: var(--focus); }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .button { display: inline-block; text-decoration: none; }
 label { display: inline-flex; gap: .35rem; align-items: center; }
-label input[type="checkbox"] { width: auto; min-height: 0; }
+label input:is([type="checkbox"], [type="radio"]) { width: auto; min-height: 0; }
 #start, #stop { min-width: 6rem; font-weight: 700; border-bottom: 2px solid var(--receiver-color); }
 #receiver-dot { color: var(--receiver-color); }
-#status, #map-status { color: var(--muted); overflow-wrap: anywhere; }
+.receiver-status { overflow-wrap: anywhere; }
+header[data-state="active"] #status { color: var(--receiver-color); }
+header:not([data-state="active"]) .receiver-status {
+    order: 2;
+    flex-basis: 100%;
+    padding: .5rem .65rem;
+    border-inline-start: .3rem solid var(--receiver-color);
+    background: var(--sms-bg);
+    color: var(--sms-ink);
+}
+header[data-state="error"] .receiver-status {
+    background: var(--receiver-error-bg);
+    color: var(--error);
+}
+#receiver-status-detail:empty { display: none; }
+#map-status { color: var(--muted); overflow-wrap: anywhere; }
 #clock { margin-left: auto; font: bold 1.25rem ui-monospace, monospace; }
 
 #console-menu { position: relative; z-index: 1100; }
@@ -133,7 +155,13 @@ aside { grid-area: radio; overflow: auto; background: var(--base); }
 #radios ul { list-style: none; margin: 0; padding-left: .75rem; }
 #radios button { overflow-wrap: anywhere; min-width: 0; border-color: transparent; background: transparent; }
 #radios button:hover { background: var(--selection); }
-.radio-branch { position: relative; }
+.radio-branch {
+    position: relative;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+}
+.radio-visibility { width: auto; min-height: 0; margin: .55rem .25rem 0; }
 #radios .radio-branch > details > summary { padding-inline-end: 2.5rem; }
 .radio-branch > .row-actions-trigger { position: absolute; top: .15rem; inset-inline-end: .1rem; }
 .row-actions-trigger { padding-inline: .5rem; }
@@ -153,6 +181,14 @@ aside { grid-area: radio; overflow: auto; background: var(--base); }
 }
 #row-actions > * { text-align: start; white-space: normal; }
 #map { flex: 1; min-height: 0; background: var(--map); }
+.map-coordinates-popup :is(.leaflet-popup-content-wrapper, .leaflet-popup-tip) {
+    background: var(--surface);
+    color: var(--ink);
+}
+#map .map-coordinates-popup .leaflet-popup-close-button { color: var(--ink); }
+.map-coordinates { display: grid; gap: .35rem; width: 15rem; }
+.map-coordinates input { width: 100%; }
+.map-coordinates [role="status"]:empty { display: none; }
 .map-panel, .log-panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .map-panel { grid-area: map; }
 .log-panel { grid-area: log; overflow: auto; }
@@ -309,11 +345,11 @@ dialog h2 { position: sticky; top: 0; z-index: 3; background: var(--header); pad
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
     gap: .65rem;
 }
-.settings-grid label:has(input:not([type="checkbox"])), .stacked-field {
+.settings-grid label:has(input:not([type="checkbox"], [type="radio"])), .stacked-field {
     display: grid;
     align-content: start;
 }
-.settings-grid input:not([type="checkbox"]), .stacked-field input { width: 100%; }
+.settings-grid input:not([type="checkbox"], [type="radio"]), .stacked-field input { width: 100%; }
 .dialog-status { margin: .5rem .85rem; }
 .dialog-status:empty, #receiver-availability:empty { display: none; }
 .decoder-output {

@@ -19,8 +19,9 @@
       <nav class="menu-panel" aria-label="Gestione console">
         <h2>Sessione di tracciamento</h2>
         <button id="new-session" data-icon="Nuovo" type="button" disabled>Nuova sessione</button>
-        <button id="open-session" data-icon="Apri" type="button" disabled>Apri sessione…</button>
-        <a id="save-session" data-icon="Salva" href="/export/session.rtsession">Salva sessione come…</a>
+        <button id="open-session" data-icon="Apri" type="button" disabled>Carica sessione…</button>
+        <a id="save-session" data-icon="Salva" href="/export/session.rtsession" title="Scarica una copia riapribile della sessione (.rtsession)">Salva sessione come…</a>
+        <button id="export-session" data-icon="Salva" type="button" title="Scarica uno ZIP con tracce e waypoint in GPX e SMS in CSV" disabled>Esporta sessione…</button>
         <hr>
         <button id="receiver-settings" data-icon="Ricevitore" type="button">Impostazioni ricevitore</button>
         <button id="decoder-log" data-icon="Log" type="button">Log del decoder</button>
@@ -37,9 +38,10 @@
       <button id="start" type="submit" disabled><span id="start-label">START</span></button>
       <button id="stop" type="button" hidden disabled><span id="stop-label">STOP</span></button>
     </form>
-    <div class="receiver-status">
+    <div class="receiver-status" role="status" aria-atomic="true">
       <span id="receiver-dot"></span>
-      <span id="status" role="status">Connessione…</span>
+      <strong id="status">Connessione…</strong>
+      <span id="receiver-status-detail"></span>
     </div>
     <span id="session-status" role="status"></span>
     <time id="clock" aria-label="Ora locale"></time>
@@ -65,7 +67,7 @@
       <div class="toolbar">
         <label>Cartografia <select id="provider"></select></label>
         <label><input id="local-only" type="checkbox"> Solo mappe locali</label>
-        <button id="download-map" data-icon="Scarica" type="button" disabled>Scarica mappa offline</button>
+        <span><button id="download-map" data-icon="Scarica" type="button" disabled>Scarica mappa offline</button></span>
         <button id="cancel-map" type="button" hidden>Annulla download</button>
         <button id="restore-map" data-icon="Waypoint" type="button" disabled>Vai alla vista offline</button>
         <button id="gpx-upload-shortcut" type="button">Carica GPX…</button>
@@ -125,6 +127,7 @@
       <div class="dialog-body">
         <p class="field-help">Il CSV esportato include le modifiche ancora da salvare.</p>
         <label id="default-frequency-option" hidden>Canale all’avvio <select id="startup-channel" name="startup-channel"></select></label>
+        <label id="auto-listen-option" hidden><input id="auto-listen" type="checkbox"> Metti in ascolto il ricevitore all’avvio del server</label>
         <label id="profile-search-option" hidden>Cerca per ID o nome <input id="profile-search" type="search"></label>
         <div id="catalog-rows"></div>
         <p id="profile-no-results" role="status" hidden>Nessuna voce corrispondente.</p>
@@ -228,6 +231,7 @@
     <h2 id="confirm-title"></h2>
     <div class="dialog-body" id="confirm-message"></div>
     <div class="toolbar dialog-actions">
+      <button id="discard-session" type="button" hidden>Continua senza salvare</button>
       <button id="cancel-confirm" type="button" autofocus>Annulla</button>
       <button id="accept-confirm" class="primary" type="button">Conferma</button>
     </div>

@@ -174,15 +174,20 @@ def archive_waypoints(directory: Path, positions: Iterable[Position], *,
 
 def export_operator(path: Path, name: str, track: Iterable[Position],
                     waypoints: Iterable[Position]) -> None:
+    export_session(path, [(name, track, waypoints)])
+
+
+def export_session(path: Path, operators) -> None:
     root = ET.Element(tag("gpx"), version="1.1", creator="RescueTrack")
-    root.extend(map(_waypoint, waypoints))
-    track = sorted(track, key=lambda point: point.track_time)
-    if track:
-        route = ET.SubElement(root, tag("trk"))
-        ET.SubElement(route, tag("name")).text = xml_text(name)
-        segment = ET.SubElement(route, tag("trkseg"))
-        for position in track:
-            point = _waypoint(position)
-            point.tag = tag("trkpt")
-            segment.append(point)
+    for _, _, waypoints in operators:
+        root.extend(map(_waypoint, waypoints))
+    for name, track, _ in operators:
+        if track:
+            route = ET.SubElement(root, tag("trk"))
+            ET.SubElement(route, tag("name")).text = xml_text(name)
+            segment = ET.SubElement(route, tag("trkseg"))
+            for position in sorted(track, key=lambda point: point.track_time):
+                point = _waypoint(position)
+                point.tag = tag("trkpt")
+                segment.append(point)
     _save(path, root)

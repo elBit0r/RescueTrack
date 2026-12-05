@@ -5,6 +5,7 @@ import re
 from typing import BinaryIO, Callable
 
 from .dmr_sms import ShortDataSms
+from .dmr_voice import VoiceCalls
 from .models import Communication
 
 
@@ -31,6 +32,7 @@ class DsdNeoDiagnostics:
         self.locn_reports = {}
         self.report_limit = report_limit
         self.sms = ShortDataSms()
+        self.voice = VoiceCalls()
 
     def poll(self, notify: Callable[[Communication], None]) -> None:
         while True:
@@ -48,8 +50,11 @@ class DsdNeoDiagnostics:
             if match := SYNC.match(line):
                 self.sync_time = match[1]
                 self.sync_received = self.resolve_sync_time()
+                self.voice.sync(line)
                 continue
             if event := self.sms.feed(line, self.sync_received):
+                notify(event)
+            if event := self.voice.feed(line, self.sync_received):
                 notify(event)
             if line == "Sync: no sync":
                 self.sync_time = None

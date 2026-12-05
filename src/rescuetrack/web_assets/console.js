@@ -3,11 +3,13 @@
 const $ = selector => document.querySelector(selector);
 const map = L.map("map").setView([42.5, 12.5], 5);
 const tracks = L.featureGroup().addTo(map);
+const hiddenRadioIds = new Set();
 const frequency = $("#frequency");
 const channel = $("#channel");
 const start = $("#start");
 const stop = $("#stop");
 const status = $("#status");
+const receiverStatusDetail = $("#receiver-status-detail");
 const radios = $("#radios");
 const log = $("#log");
 const filters = $("#filters");
@@ -21,9 +23,9 @@ const catalogDialog = $("#catalog-dialog");
 const catalogRows = $("#catalog-rows");
 const catalogError = $("#catalog-error");
 const receiverStates = {
-    stopped: ["Ricevitore fermo", "START", "Start"],
+    stopped: ["Ricevitore non in ascolto", "START", "Start"],
     starting: ["Avvio in corso", "Avvio…", "Attesa"],
-    active: ["Ricevitore attivo", "STOP", "Stop"],
+    active: ["In ascolto", "STOP", "Stop"],
     stopping: ["Arresto in corso", "Arresto…", "Attesa"],
     error: ["Errore ricevitore", "RIPROVA", "Errore"],
 };
@@ -171,7 +173,8 @@ function rowActionsTrigger(id, label, surface, actions) {
     });
     trigger.id = id;
     trigger.className = "row-actions-trigger";
-    trigger.setAttribute("aria-label", `Azioni per ${label}`);
+    trigger.title = `Azioni per ${label}`;
+    trigger.setAttribute("aria-label", trigger.title);
     trigger.setAttribute("aria-controls", rowActions.id);
     trigger.setAttribute("aria-expanded", String(activeRowTrigger === id));
 
@@ -253,17 +256,18 @@ function fixTime(stamp) {
     return time;
 }
 
-function radioPointButton(label, title, position, stamp, marker, notes = "") {
+function radioPointButton(label, title, position, stamp, marker, layer, reveal, notes = "") {
     const popup = element("div", title);
     if (notes) popup.append(document.createElement("br"), document.createTextNode(notes));
     const popupTime = fixTime(stamp);
     const [latitude, longitude] = position;
     popup.append(popupTime, element("div", `Latitudine: ${latitude}°`),
                  element("div", `Longitudine: ${longitude}°`));
-    marker.bindPopup(popup).addTo(tracks);
+    marker.bindPopup(popup).addTo(layer);
     marker.on("popupopen", () => updateFixTime(popupTime, Date.now()));
     const button = element("button", label);
     button.addEventListener("click", () => {
+        reveal();
         map.setView(position, Math.max(map.getZoom(), 14));
         marker.openPopup();
     });
@@ -272,7 +276,7 @@ function radioPointButton(label, title, position, stamp, marker, notes = "") {
 
 function showRadios(entries) {
     const openBranches = new Set([...radios.querySelectorAll("details[open]")].map(branch => branch.id));
-    const focusedTrigger = document.activeElement.matches("#radios .row-actions-trigger")
+    const focusedControl = document.activeElement.matches("#radios :is(.row-actions-trigger, .radio-visibility)")
         ? document.activeElement.id : undefined;
     tracks.clearLayers();
     radios.replaceChildren();
@@ -280,6 +284,28 @@ function showRadios(entries) {
         const stroke = color || `hsl(${(id * 137) % 360} 70% 48%)`;
         const latest = track.at(-1);
         const title = `${name} · ${id}`;
+        const layer = L.featureGroup();
+        const toggle = element("input");
+        toggle.type = "checkbox";
+        toggle.id = `radio-visibility-${id}`;
+        toggle.className = "radio-visibility";
+        toggle.setAttribute("aria-label", `Mostra sulla mappa · ${title}`);
+        toggle.title = "Mostra sulla mappa";
+        toggle.checked = !hiddenRadioIds.has(id);
+        toggle.disabled = !latest && !waypoints.length;
+        const reveal = () => {
+            hiddenRadioIds.delete(id);
+            toggle.checked = true;
+            tracks.addLayer(layer);
+        };
+        toggle.addEventListener("change", () => {
+            if (toggle.checked) {
+                reveal();
+            } else {
+                hiddenRadioIds.add(id);
+                tracks.removeLayer(layer);
+            }
+        });
         const branch = document.createElement("details");
         branch.id = `radio-${id}`;
         branch.open = openBranches.has(branch.id);
@@ -293,12 +319,14 @@ function showRadios(entries) {
         if (notes) summary.title = notes;
         branch.append(summary);
         if (latest) {
-            L.polyline(track, {color: stroke}).addTo(tracks);
+            L.polyline(track, {color: stroke}).addTo(layer);
             const pin = L.divIcon({className: "radio-pin", html: radioIcon(icon, stroke),
                                    iconSize: [27, 27], iconAnchor: [13, 13]});
             summary.append(fixTime(latestTime));
+            const marker = L.marker(latest, {icon: pin})
+                .bindTooltip(element("span", `${name} · ID ${id} · Ultima posizione ricevuta`));
             branch.append(radioPointButton("Ultima posizione", title, latest, latestTime,
-                                           L.marker(latest, {icon: pin}), notes));
+                                           marker, layer, reveal, notes));
         } else {
             branch.append(element("p", "Nessuna posizione ricevuta"));
         }
@@ -312,7 +340,8 @@ function showRadios(entries) {
                 const label = `${fixFormat.format(new Date(time))} · ${coordinates}`;
                 const marker = L.circleMarker(position, {radius: 4, color: stroke, fillOpacity: 0.8});
                 const point = document.createElement("li");
-                point.append(radioPointButton(label, `Waypoint · ${title}`, position, time, marker));
+                point.append(radioPointButton(label, `Waypoint · ${title}`, position, time, marker,
+                                              layer, reveal));
                 list.append(point);
             }
             waypointBranch.append(element("summary", `Waypoint ricevuti (${waypoints.length})`), list);
@@ -324,11 +353,12 @@ function showRadios(entries) {
             ...(latest ? [downloadLink("Scarica GPX", `/export/gpx/${id}`)] : []),
             rowAction("Modifica anagrafica ID…", () => openCatalog("profiles", "Anagrafica ID", id)),
         ]);
-        item.append(branch, actionTrigger);
+        if (toggle.checked && !toggle.disabled) tracks.addLayer(layer);
+        item.append(toggle, branch, actionTrigger);
         radios.append(item);
     }
     if (activeRowTrigger && !document.getElementById(activeRowTrigger)) closeRowActions();
-    if (focusedTrigger) document.getElementById(focusedTrigger)?.focus({preventScroll: true});
+    if (focusedControl) document.getElementById(focusedControl)?.focus({preventScroll: true});
     const hasTracks = tracks.getBounds().isValid();
     if (!centered && hasTracks) {
         map.fitBounds(tracks.getBounds(), {maxZoom: 14, padding: [24, 24]});
@@ -414,6 +444,7 @@ function renderLogRows() {
                 status.className = "sms-status";
                 if (unread) {
                     status.type = "button";
+                    status.title = "Segna come letto";
                     status.setAttribute("aria-label", "SMS · Segna come letto");
                 }
                 if (smsId === focusedSms) {
@@ -449,15 +480,22 @@ window.addEventListener("storage", event => {
 });
 
 function configureLogColumns(headers) {
-    const labels = [...headers, "Distanza da C2 (km)", "Azimut da C2 (°)"];
-    const defaultHidden = headers.slice(logCoordinateColumn + 1, logRssiColumn + 1);
-    const hidden = new Set((localStorage.getItem(logColumnsStorageKey) ?? defaultHidden.join("|")).split("|"));
+    const labels = [...headers, "Distanza da CCR (km)", "Azimut da CCR (°)"];
+    const headingTips = {
+        "Distanza da CCR (km)": "Distanza in linea d’aria dal CCR",
+        "Azimut da CCR (°)": "Direzione dal CCR, misurata in senso orario dal nord geografico",
+    };
+    const defaultHidden = [...headers.slice(logCoordinateColumn + 1, logRssiColumn + 1), "Slot"];
+    const savedHidden = localStorage.getItem(logColumnsStorageKey)?.split("|");
+    const hidden = new Set(savedHidden?.map(label =>
+        label.replace(/^((?:Distanza|Azimut) da )C2(?= \()/, "$1CCR")
+    ) ?? defaultHidden);
     if (labels.every(label => hidden.has(label))) hidden.delete(labels[0]);
     const options = $("#log-column-options");
     options.replaceChildren();
     const groups = [
-        ["Rapporto", [0, 1, 2, 3, 12]], ["GPS", [4, 5, 6, 7, 8]],
-        ["Segnale", [9, 10, 11]], ["C2", [13, 14]],
+        ["Rapporto", [0, 1, 2, 3, 12, 13, 14]], ["GPS", [4, 5, 6, 7, 8]],
+        ["Segnale", [9, 10, 11]], ["CCR", [headers.length, headers.length + 1]],
     ];
     const columns = [];
     for (const [title, indices] of groups) {
@@ -482,7 +520,11 @@ function configureLogColumns(headers) {
         for (const {checkbox} of columns) {
             checkbox.disabled = checkbox.checked && visibleLogColumns.length === 1;
         }
-        $("#log-headings").replaceChildren(...visibleLogColumns.map(({name}) => element("th", name)));
+        $("#log-headings").replaceChildren(...visibleLogColumns.map(({name}) => {
+            const heading = element("th", name);
+            if (Object.hasOwn(headingTips, name)) heading.title = headingTips[name];
+            return heading;
+        }));
         renderLogRows();
     }
 
@@ -507,6 +549,7 @@ let catalogEditorRevision;
 let configuredFrequency;
 let nextCatalogRow = 0;
 const startupChannel = $("#startup-channel");
+const autoListen = $("#auto-listen");
 const profileSearch = $("#profile-search");
 const catalogForm = $("#catalog-form");
 
@@ -668,11 +711,15 @@ function openCatalog(key, title, radioId) {
     catalogError.removeAttribute("data-imported");
     catalogError.textContent = "";
     $("#default-frequency-option").hidden = key !== "channels";
+    $("#auto-listen-option").hidden = key !== "channels";
     $("#profile-search-option").hidden = key !== "profiles";
     $("#profile-no-results").hidden = true;
     catalogs[key].forEach(addRecord);
     updateCatalogEditor();
-    if (key === "channels") selectDefaultFrequency(catalogs.default_frequency);
+    if (key === "channels") {
+        selectDefaultFrequency(catalogs.default_frequency);
+        autoListen.checked = catalogs.auto_listen === true;
+    }
     openEditor(catalogDialog);
     if (key === "profiles" && radioId !== undefined) {
         let row = [...catalogRows.children].find(entry =>
@@ -697,9 +744,14 @@ function savedView() {
 function showMapControls() {
     const source = sources.get(provider.value);
     const running = Boolean(mapJob.running);
-    downloadMap.disabled = running || localOnly.checked || !source?.download || map.getZoom() < 12;
-    downloadMap.title = source?.download ? "Inquadra la zona a partire dallo zoom 12"
-        : "Configura una fonte autorizzata in Gestione provider";
+    let downloadHint = "";
+    if (running) downloadHint = "Attendi la fine del download in corso";
+    else if (localOnly.checked) downloadHint = "Disattiva Solo mappe locali per scaricare";
+    else if (!source?.download) downloadHint = "Configura una fonte autorizzata in Gestione provider";
+    else if (!source.cacheMb) downloadHint = "Imposta una cache maggiore di 0 MB in Gestione provider";
+    else if (map.getZoom() < 12) downloadHint = "Aumenta lo zoom almeno a 12";
+    downloadMap.disabled = Boolean(downloadHint);
+    downloadMap.parentElement.title = downloadHint;
     cancelMap.hidden = !running;
     restoreMap.disabled = !savedView();
     if (running) mapStatus.textContent = `Tasselli ${mapJob.done}/${mapJob.total}`;
@@ -756,10 +808,13 @@ function showProviders(records) {
     const signature = JSON.stringify(records);
     if (providersSignature === signature) return;
     providersSignature = signature;
-    const selected = provider.value || localStorage.getItem("rescuetrack-provider");
+    const defaultKey = records.find(source => source.isDefault)?.key;
+    const previousDefault = [...sources.values()].find(source => source.isDefault)?.key;
+    const selected = previousDefault === defaultKey ? provider.value : defaultKey;
     sources = new Map(records.map(source => [source.key, source]));
     provider.replaceChildren(...records.map(source => new Option(source.name, source.key)));
     if (sources.has(selected)) provider.value = selected;
+    else if (sources.has(defaultKey)) provider.value = defaultKey;
     updateTileLayer();
 }
 
@@ -786,11 +841,11 @@ async function request(path, options) {
     return (await fetchResponse(path, options)).json();
 }
 
-function postOptions(body) {
+function postOptions(body, extraHeaders = {}) {
     const upload = body instanceof File;
     return {
         method: "POST",
-        headers: {"X-RescueTrack": "1", "Content-Type": upload ? "application/octet-stream" : "application/json"},
+        headers: {"X-RescueTrack": "1", "Content-Type": upload ? "application/octet-stream" : "application/json", ...extraHeaders},
         body: upload ? body : JSON.stringify(body),
     };
 }
@@ -803,6 +858,12 @@ function updateFrequencyField() {
     $("#manual-frequency").hidden = Boolean(channel.value);
 }
 
+function showReceiverStatus(state, detail = "") {
+    const label = receiverStates[state]?.[0] ?? "Stato del ricevitore non disponibile";
+    if (status.textContent !== label) status.textContent = label;
+    if (receiverStatusDetail.textContent !== detail) receiverStatusDetail.textContent = detail;
+}
+
 function showState(state) {
     const current = state?.state;
     const idle = current === "stopped" || current === "error";
@@ -810,7 +871,7 @@ function showState(state) {
     stop.hidden = !start.hidden;
     start.disabled = channel.disabled = frequency.disabled = busy || !idle || state?.checkingDevices || diagnosing;
     stop.disabled = busy || !["starting", "active"].includes(current);
-    $("#new-session").disabled = $("#open-session").disabled = busy || !idle;
+    $("#new-session").disabled = $("#open-session").disabled = $("#export-session").disabled = busy || !state;
     $("#edit-channels").disabled = $("#edit-profiles").disabled = !state;
 
     updateReceiverControls();
@@ -852,17 +913,19 @@ theme.addEventListener("change", () => {
 $("#appearance").addEventListener("click", () => $("#appearance-dialog").showModal());
 $("#close-appearance").addEventListener("click", () => $("#appearance-dialog").close());
 
-function confirmAction(title, message, action) {
+function confirmAction(title, message, action, {offerDiscard = false} = {}) {
     $("#confirm-title").textContent = title;
     const body = $("#confirm-message");
     body.replaceChildren(message);
     $("#accept-confirm").textContent = action;
+    $("#discard-session").hidden = !offerDiscard;
     confirmDialog.returnValue = "";
     confirmDialog.showModal();
     return new Promise(resolve => {
-        confirmDialog.addEventListener("close", () => resolve(confirmDialog.returnValue === "yes"), {once: true});
+        confirmDialog.addEventListener("close", () => resolve(offerDiscard ? confirmDialog.returnValue : confirmDialog.returnValue === "yes"), {once: true});
     });
 }
+$("#discard-session").addEventListener("click", () => confirmDialog.close("discard"));
 $("#cancel-confirm").addEventListener("click", () => confirmDialog.close());
 $("#accept-confirm").addEventListener("click", () => confirmDialog.close("yes"));
 
@@ -871,7 +934,7 @@ const editorStates = new WeakMap();
 function editorSnapshot(dialog) {
     return JSON.stringify([...dialog.querySelectorAll("input[name], select[name], textarea[name]")].map(input =>
         [input.closest("fieldset[data-key]")?.dataset.key, input.name,
-         input.type === "checkbox" ? input.checked : input.value]));
+         ["checkbox", "radio"].includes(input.type) ? input.checked : input.value]));
 }
 
 function updateEditorNotice(dialog) {
@@ -957,14 +1020,15 @@ async function refresh() {
         updateSmsBadges();
         showProviders(data.providers);
         showMapJob(data.mapJob);
-        const message = [receiverStates[data.state]?.[0], commandError || data.message].filter(Boolean).join(" · ");
-        if (status.textContent !== message) status.textContent = message;
         latestState = data;
         showState(data);
+        const detail = commandError || data.message
+            || (data.state === "stopped" && !start.disabled ? "Premi START per iniziare la ricezione DMR." : "");
+        showReceiverStatus(data.state, detail);
         refreshDecoderLog();
     } catch (error) {
         if (number !== requestNumber) return;
-        status.textContent = error.message;
+        showReceiverStatus(undefined, error.message);
         latestState = undefined;
         showState(undefined);
         revision = undefined;
@@ -973,7 +1037,7 @@ async function refresh() {
     }
 }
 
-async function command(path, body = {}, errorTarget = null) {
+async function command(path, body = {}, errorTarget = null, {headers, filename} = {}) {
     if (busy) return false;
     busy = true;
     const dialog = errorTarget?.closest("dialog");
@@ -986,7 +1050,9 @@ async function command(path, body = {}, errorTarget = null) {
     commandError = "";
     showState(latestState);
     try {
-        await request(path, postOptions(body));
+        const options = postOptions(body, headers);
+        if (filename) await downloadFile(path, filename, options);
+        else await request(path, options);
         return true;
     } catch (error) {
         if (errorTarget) failure = error.message;
@@ -1135,30 +1201,70 @@ $("#catalog-form").addEventListener("submit", async event => {
     catalogError.removeAttribute("data-imported");
     catalogError.textContent = "";
     const payload = {records: catalogDraft(), previous: catalogEditorRevision};
-    if (editor === "channels") payload.default_frequency = defaultFrequencyDraft();
+    if (editor === "channels") {
+        payload.default_frequency = defaultFrequencyDraft();
+        payload.auto_listen = autoListen.checked;
+    }
     if (await command("/api/" + editor, payload, catalogError)) catalogDialog.close();
 });
 const sessionStatus = $("#session-status");
-const sessionChange = "Se ci sono posizioni, la sessione corrente verrà archiviata. Il log delle comunicazioni resterà disponibile.";
-$("#new-session").addEventListener("click", async () => {
-    if (await confirmAction("Nuova sessione", `La mappa ripartirà senza tracce attive. ${sessionChange}`, "Avvia nuova sessione")) {
-        sessionStatus.textContent = "Creazione della sessione…";
-        if (await command("/api/session/new", {}, sessionStatus)) sessionStatus.textContent = "Nuova sessione avviata.";
-    }
-});
+
+async function changeSession(file) {
+    await refresh();
+    if (!latestState || confirmDialog.open || busy) return;
+    const sessionId = latestState.sessionId;
+    const title = file ? "Carica sessione" : "Nuova sessione";
+    const description = file
+        ? `La copia «${file.name}» diventerà la sessione attiva.`
+        : "L’elenco delle radio, la mappa e il log delle comunicazioni ripartiranno vuoti.";
+    const reception = ["starting", "active"].includes(latestState.state)
+        ? " Il ricevitore riprenderà automaticamente l’ascolto sulla stessa frequenza."
+        : "";
+    const unsaved = latestState.unsavedSession;
+    const choice = await confirmAction(
+        title, description + reception + (unsaved ? " Vuoi salvare una copia della sessione corrente?" : ""),
+        unsaved ? "Salva e continua" : title, {offerDiscard: unsaved},
+    );
+    if (!choice) return;
+    const save = unsaved && choice === "yes";
+    sessionStatus.textContent = save ? "Salvataggio della sessione…" : title + "…";
+    const success = await command(file ? "/api/session/open" : "/api/session/new", file || {}, sessionStatus, {
+        headers: {"X-Session-Action": save ? "save" : choice === "discard" ? "discard" : "continue",
+                  "X-Session-Id": sessionId},
+        filename: save ? "sessione.rtsession" : undefined,
+    });
+    if (success) sessionStatus.textContent = file ? `Sessione caricata da «${file.name}».` : "Nuova sessione avviata.";
+}
+
+async function downloadFile(path, filename, options) {
+    const response = await fetchResponse(path, options);
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+$("#new-session").addEventListener("click", () => changeSession());
 $("#open-session").addEventListener("click", () => $("#session-file").click());
 $("#session-file").addEventListener("change", async event => {
     const file = event.target.files[0];
     event.target.value = "";
-    if (!file) return;
-    if (await confirmAction("Apri sessione", `La copia «${file.name}» diventerà la sessione attiva. ${sessionChange}`,
-                            "Apri copia")) {
-        sessionStatus.textContent = `Apertura di «${file.name}»…`;
-        if (await command("/api/session/open", file, sessionStatus)) sessionStatus.textContent = `Sessione aperta da «${file.name}».`;
+    if (file) await changeSession(file);
+});
+$("#export-session").addEventListener("click", async () => {
+    if (!await confirmAction("Esporta sessione",
+        "Lo ZIP contiene tutte le tracce e i waypoint della sessione in un unico file GPX e tutti gli SMS in un file CSV.",
+        "Scarica ZIP")) return;
+    try {
+        await downloadFile("/export/session.zip", "sessione.zip");
+        sessionStatus.textContent = "Esportazione della sessione pronta.";
+    } catch (error) {
+        sessionStatus.textContent = error.message;
     }
 });
 provider.addEventListener("change", () => {
-    localStorage.setItem("rescuetrack-provider", provider.value);
     updateTileLayer();
 });
 localOnly.addEventListener("change", () => {
@@ -1166,6 +1272,43 @@ localOnly.addEventListener("change", () => {
     updateTileLayer();
 });
 map.on("zoomend", showMapControls);
+map.getContainer().addEventListener("contextmenu", event => {
+    if (event.target.closest(".leaflet-control, .leaflet-popup")) return;
+    event.preventDefault();
+    const clickedPoint = map.mouseEventToLatLng(event);
+    const point = map.wrapLatLng(clickedPoint);
+    const coordinates = `${point.lat.toFixed(6)}, ${point.lng.toFixed(6)}`;
+
+    const content = document.createElement("div");
+    content.className = "map-coordinates";
+    const field = document.createElement("input");
+    field.readOnly = true;
+    field.value = coordinates;
+    field.setAttribute("aria-label", "Coordinate del punto (latitudine, longitudine)");
+    const copy = document.createElement("button");
+    copy.type = "button";
+    copy.textContent = "Copia coordinate";
+    const feedback = document.createElement("div");
+    feedback.setAttribute("role", "status");
+    content.append(field, copy, feedback);
+
+    const popup = L.popup({className: "map-coordinates-popup"})
+        .setLatLng(clickedPoint)
+        .setContent(content)
+        .openOn(map);
+    copy.focus({preventScroll: true});
+    copy.addEventListener("click", async () => {
+        try {
+            await navigator.clipboard.writeText(coordinates);
+            feedback.textContent = "Coordinate copiate.";
+        } catch {
+            field.focus({preventScroll: true});
+            field.select();
+            feedback.textContent = "Usa il comando Copia del browser o della tastiera.";
+        }
+        popup.update();
+    });
+});
 restoreMap.addEventListener("click", () => {
     const view = savedView();
     if (view) map.setView(view.center, view.zoom, {animate: false});
@@ -1299,9 +1442,11 @@ const providerFields = [
     ["online_url", "URL XYZ online", {required: true}],
     ["offline_url", "URL XYZ per download (facoltativo)"],
     ["max_zoom", "Zoom massimo", {type: "number", min: 1, max: 22, required: true}],
+    ["cache_mb", "Cache offline (MB)", {type: "number", min: 0, max: 1000000, required: true}],
     ["attribution", "Attribuzione", {required: true}],
     ["attribution_url", "Link di attribuzione (HTTPS)"],
     ["authorized", "La fonte consente il download offline", {type: "checkbox"}],
+    ["is_default", "Mappa predefinita", {type: "radio"}],
 ];
 let providerSettings;
 
@@ -1315,11 +1460,11 @@ function addProvider(record = {key: crypto.randomUUID?.() || `mappa-${Date.now()
         const label = element("label", text);
         const input = element("input");
         Object.assign(input, {name, maxLength: 2048}, attributes);
-        if (input.type === "checkbox") {
-            input.checked = record[name];
+        if (["checkbox", "radio"].includes(input.type)) {
+            input.checked = Boolean(record[name]);
             label.prepend(input);
         } else {
-            input.value = record[name] ?? "";
+            input.value = record[name] ?? (name === "cache_mb" ? 500 : "");
             label.append(input);
         }
         if (name === "name" || name === "attribution") {
@@ -1336,7 +1481,14 @@ function addProvider(record = {key: crypto.randomUUID?.() || `mappa-${Date.now()
     grid.addEventListener("input", () => validateProviderFields(row));
     const remove = element("button", "Rimuovi provider");
     remove.type = "button";
-    remove.addEventListener("click", () => row.remove());
+    remove.addEventListener("click", () => {
+        row.remove();
+        if (!providerRows.querySelector('[name="is_default"]:checked')) {
+            const fallback = providerRows.querySelector('[data-key="freemap"] [name="is_default"]')
+                || providerRows.querySelector('[name="is_default"]');
+            if (fallback) fallback.checked = true;
+        }
+    });
     row.append(grid, remove);
     providerRows.append(row);
     return row;
@@ -1411,7 +1563,7 @@ $("#providers-form").addEventListener("submit", async event => {
     const records = [...providerRows.children].map(row => {
         const record = {key: row.dataset.key};
         for (const input of row.querySelectorAll("input")) {
-            record[input.name] = input.type === "checkbox" ? input.checked
+            record[input.name] = ["checkbox", "radio"].includes(input.type) ? input.checked
                 : input.type === "number" ? input.valueAsNumber : input.value;
         }
         return record;
@@ -1487,6 +1639,8 @@ function fixedWaypoint(id, name, icon, color) {
                            iconSize: [27, 27], iconAnchor: [13, 13]});
     const item = element("li");
     const label = element("label", name);
+    const tooltip = id === "c2" ? "CCR – Centro di Comando e Controllo" : "Posizione del ricevitore";
+    if (id === "c2") label.title = tooltip;
     label.prepend(radioIcon(icon, color));
     const toggle = element("input");
     toggle.type = "checkbox";
@@ -1496,7 +1650,10 @@ function fixedWaypoint(id, name, icon, color) {
 
     function setPosition(position) {
         marker?.remove();
-        marker = L.marker(position, {icon: pin}).bindPopup(element("span", name)).addTo(map);
+        marker = L.marker(position, {icon: pin})
+            .bindPopup(element("span", name))
+            .bindTooltip(element("span", tooltip))
+            .addTo(map);
         if (id === "c2") c2Position = position;
         toggle.disabled = false;
         toggle.checked = true;
@@ -1558,7 +1715,11 @@ function showGpx(file, {segments, waypoints}) {
             : L.circleMarker(points[0], {color, radius: 4});
         shape.addTo(layer);
     }
-    for (const point of waypoints) L.circleMarker(point, {color, radius: 5}).addTo(layer);
+    for (const point of waypoints) {
+        L.circleMarker(point, {color, radius: 5})
+            .bindTooltip(element("span", `Waypoint GPX · ${file.name}`))
+            .addTo(layer);
+    }
     layer.addTo(map);
     const zoom = () => map.fitBounds(layer.getBounds(), {maxZoom: 15, padding: [24, 24]});
     const item = element("li");
@@ -1615,14 +1776,14 @@ async function initialize() {
         $("#receiver-dot").replaceChildren(radioIcon("Stato", "currentColor"));
         $("#fixed-waypoints").append(
             fixedWaypoint("receiver", "Ricevitore", "Ricevitore", "#d97706"),
-            fixedWaypoint("c2", "C2", "Base", "#a65bd1"),
+            fixedWaypoint("c2", "CCR", "Base", "#a65bd1"),
         );
         localOnly.checked = localStorage.getItem("rescuetrack-local-only") === "true";
         showProviders(data.providers);
         configureLogColumns(data.logHeaders);
         refresh();
     } catch (error) {
-        status.textContent = error.message;
+        showReceiverStatus(undefined, error.message);
         window.setTimeout(initialize, 2000);
     }
 }

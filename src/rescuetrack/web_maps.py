@@ -5,8 +5,8 @@ import re
 from threading import Event, Lock, Thread
 from zlib import crc32
 
-from .maps import DEFAULT_MAPS, MapSource
-from .tiles import MAX_TILE_BYTES, MIN_OFFLINE_ZOOM, download_tiles, tile_path, view_tiles
+from .maps import DEFAULT_CACHE_MB, DEFAULT_MAPS, MAX_CACHE_MB, MapSource
+from .tiles import MAX_TILE_BYTES, MIN_OFFLINE_ZOOM, TileCache, download_tiles, tile_path, view_tiles
 from .version import __version__
 from .web_preferences import read_preferences, save_preferences
 
@@ -62,6 +62,8 @@ class WebMaps:
         records = read_preferences(self.preferences, None)
         self.sources = ({source.key: source for source in defaults} if records is None
                         else self.validate_sources(records))
+        for source in self.sources.values():
+            TileCache(self.directory, source).make_room()
         self.lock = Lock()
         self.thread = None
         self.cancelled = Event()
@@ -75,7 +77,8 @@ class WebMaps:
                 {"key": source.key, "name": source.name, "online": source.online_url,
                  "maxZoom": source.max_zoom, "attribution": source.attribution,
                  "attributionUrl": source.attribution_url, "download": source.authorized,
-                 "cacheKey": source.cache_key}
+                 "cacheKey": source.cache_key, "cacheMb": source.cache_mb,
+                 "isDefault": source.is_default}
                 for source in self.sources.values()
             ]
 
@@ -104,9 +107,22 @@ class WebMaps:
             zoom, authorized = record.get("max_zoom"), record.get("authorized")
             if type(zoom) is not int or not 1 <= zoom <= 22 or type(authorized) is not bool:
                 raise ValueError("Zoom massimo o autorizzazione offline non validi.")
-            source = MapSource(key=key, max_zoom=zoom, authorized=authorized, **text)
+            cache_mb = record.get("cache_mb", DEFAULT_CACHE_MB)
+            is_default = record.get("is_default", False)
+            if type(cache_mb) is not int or not 0 <= cache_mb <= MAX_CACHE_MB:
+                raise ValueError(f"Imposta una cache da 0 a {MAX_CACHE_MB} MB.")
+            if type(is_default) is not bool:
+                raise ValueError("Mappa predefinita non valida.")
+            source = MapSource(key=key, max_zoom=zoom, authorized=authorized,
+                               cache_mb=cache_mb, is_default=is_default, **text)
             source.validate()
             sources[key] = source
+        defaults = [source for source in sources.values() if source.is_default]
+        if len(defaults) > 1:
+            raise ValueError("Scegli una sola mappa predefinita.")
+        if not defaults:
+            key = "freemap" if "freemap" in sources else next(iter(sources))
+            sources[key] = replace(sources[key], is_default=True)
         return sources
 
     def store(self, records, previous):
@@ -116,6 +132,9 @@ class WebMaps:
                 raise ValueError("Attendi la fine del download prima di modificare i provider.")
             if previous != [asdict(source) for source in self.sources.values()]:
                 raise ValueError("I provider sono cambiati. Riapri la finestra per aggiornarli.")
+            for source in sources.values():
+                if self.sources.get(source.key) is None or self.sources[source.key].cache_mb != source.cache_mb:
+                    TileCache(self.directory, source).make_room()
             save_preferences(self.preferences, [asdict(source) for source in sources.values()])
             self.sources = sources
             self.job.update(message="", revision=self.job["revision"] + 1)
@@ -126,7 +145,8 @@ class WebMaps:
 
     def tile(self, key, z, x, y):
         source = self.sources.get(key)
-        if source is None or any(not part.isascii() or not part.isdecimal() or len(part) > 10
+        if source is None or not source.cache_mb or any(
+                                 not part.isascii() or not part.isdecimal() or len(part) > 10
                                  for part in (z, x, y)):
             raise FileNotFoundError
         z, x, y = map(int, (z, x, y))
@@ -155,6 +175,8 @@ class WebMaps:
             source = self.sources.get(key) if isinstance(key, str) else None
             if source is None or not source.authorized:
                 raise ValueError("Configura una fonte autorizzata in Gestione provider.")
+            if not source.cache_mb:
+                raise ValueError("Imposta una cache maggiore di 0 MB in Gestione provider.")
             if zoom > source.max_zoom:
                 raise ValueError("Lo zoom supera il dettaglio disponibile per il provider.")
             if self.closing or self.thread is not None:

@@ -23,7 +23,7 @@ Linux è la piattaforma di riferimento. Serve Python 3.11 o successivo. Per gene
 Esegui `./build_deb.sh` su un sistema con Bash, Python 3 e `dpkg-deb`. Lo script genera in `build/deb/` un pacchetto `rescuetrack` per Debian 13 AMD64 e uno per Ubuntu 26.04 AMD64. Scegli il file della tua distribuzione. Esempio per Ubuntu 26.04:
 
 ```bash
-sudo apt install ./build/deb/rescuetrack_0.2.0-3~ubuntu26.04.1_amd64.deb
+sudo apt install ./build/deb/rescuetrack_0.2.2-3~ubuntu26.04.1_amd64.deb
 ```
 
 ### Build su Raspberry Pi OS
@@ -36,8 +36,8 @@ Esempio per Raspberry Pi OS 13 ARM64:
 
 ```bash
 ./build_raspbian.sh victor@172.16.10.10
-scp build/deb/rescuetrack_0.2.0-3~rpi13u1_arm64.deb victor@172.16.10.10:
-ssh -t victor@172.16.10.10 'sudo apt install ./rescuetrack_0.2.0-3~rpi13u1_arm64.deb'
+scp build/deb/rescuetrack_0.2.2-3~rpi13u1_arm64.deb victor@172.16.10.10:
+ssh -t victor@172.16.10.10 'sudo apt install ./rescuetrack_0.2.2-3~rpi13u1_arm64.deb'
 ```
 
 ### Avvio manuale personale
@@ -113,16 +113,19 @@ Per l’accesso remoto puoi mantenere il bind su loopback e usare un tunnel SSH.
 
 ## Console web
 
-La console web mostra le tracce e i waypoint della sessione attiva e gli ultimi 500 rapporti ricevuti nella sessione web. Seleziona un canale oppure scegli **Frequenza manuale** per impostarla in Hz. Il pulsante nella barra mostra **START** a ricevitore fermo e **STOP** durante l’ascolto. Per scegliere la frequenza iniziale, apri **Menu → Gestione canali**, scegli un’opzione in **Canale all’avvio** e premi **Salva**. **Frequenza da configurazione** usa `frequency_hz` del TOML. La preferenza è salvata nel profilo del server e la preselezione lascia il ricevitore fermo. DSD-neo e la chiavetta devono essere disponibili sul computer che avvia il server.
+La console web mostra le tracce e i waypoint della sessione attiva e gli ultimi 500 rapporti ricevuti nella sessione web. Seleziona un canale oppure scegli **Frequenza manuale** per impostarla in Hz. Il pulsante nella barra mostra **START** a ricevitore fermo e **STOP** durante l’ascolto. Per scegliere la frequenza iniziale, apri **Menu → Gestione canali**, scegli un’opzione in **Canale all’avvio** e premi **Salva**. **Frequenza da configurazione** usa `frequency_hz` del TOML. Per iniziare l’acquisizione a ogni avvio del server, spunta **Metti in ascolto il ricevitore all’avvio del server** e premi **Salva**. L’opzione è disattivata per impostazione predefinita e si applica al prossimo avvio del server. Servono un canale selezionato o una frequenza nel TOML, DSD-neo e una chiavetta RTL-SDR disponibile sul computer che esegue il server. Se l’avvio dell’ascolto fallisce, la console resta accessibile e mostra l’errore.
 
 - **Aspetto.** Da **Menu → Aspetto** puoi scegliere il tema scuro o chiaro. Il browser ricorda la scelta.
+- **Suggerimenti al passaggio del mouse.** Sulla mappa, passa sopra CCR, Ricevitore, una radio o un waypoint GPX per identificarli. Nel log, i suggerimenti spiegano le misure da CCR e l’azione sugli SMS da leggere. Sono disponibili anche sui menu **⋯**, sui comandi di salvataggio ed esportazione della sessione e su **Scarica mappa offline** quando il download è disabilitato.
 - **Pannelli.** Trascina il separatore verticale tra l’elenco radio e la mappa per cambiare la larghezza dell’elenco. Trascina il separatore orizzontale sopra il log per ripartire l’altezza tra mappa e log. Seleziona un separatore con `Tab` e spostalo con le frecce. Il browser ricorda le proporzioni. Nelle finestre strette i pannelli si impilano e il separatore orizzontale resta disponibile.
 - **Canali e anagrafica.** Da **Menu** apri **Gestione canali** o **Anagrafica ID** per importare ed esportare CSV. L’anteprima del CSV indica quali voci saranno aggiunte, aggiornate o rimosse. Premi **Salva** per applicarle. L’esportazione include le modifiche visibili nell’editor, anche quelle ancora da salvare. Il server salva i cataloghi in `catalog.json` nella cartella dati del TOML selezionato.
-- **Log ed esportazioni.** Filtra per ID, operatore, tipo o testo. Usa **Colonne** per scegliere i campi della tabella. La selezione si applica subito e il browser la ricorda. **Ripristina predefinite** recupera la selezione iniziale. Per impostazione predefinita, ora GPS, velocità, direzione, quota, livello dBFS, SNR e RSSI sono nascosti. **Distanza da C2** mostra la distanza in linea d’aria in chilometri. **Azimut da C2** mostra la direzione iniziale dal C2 verso le coordinate del rapporto, in gradi in senso orario dal nord geografico. I valori sono disponibili dopo aver impostato la posizione di C2, per i rapporti con coordinate. **Esporta CSV** scarica le righe filtrate. Per scaricare traccia e waypoint di una radio, fai clic destro sul suo nome o premi **⋯**, poi scegli **Scarica GPX**. Da quel menu, **Modifica anagrafica ID…** apre la voce della radio e precompila l’ID se manca in anagrafica.
-- **Sessioni.** Apri **Menu → Sessione di tracciamento**. **Salva sessione come…** scarica una copia `.rtsession`. A ricevitore fermo, puoi aprire una copia dal browser (fino a 64 MiB) oppure avviare una nuova sessione. La console chiede conferma per entrambe le operazioni e mostra l’esito nella barra superiore. In entrambi i casi RescueTrack conserva la sessione precedente se contiene posizioni. Un blocco limita l’accesso alla sessione attiva a un server alla volta.
+- **Log ed esportazioni.** Filtra per ID mittente, operatore, tipo o testo. Le righe **Voce** e **SMS** mostrano l’ora di ricezione, l’ID di chi ha trasmesso e il **Destinatario** quando decodificato, per esempio `Gruppo 91` o `Radio 2135`. **Cerca** trova anche i destinatari. Usa **Colonne** per scegliere i campi della tabella. La selezione si applica subito e il browser la ricorda. **Ripristina predefinite** recupera la selezione iniziale. Per impostazione predefinita, ora GPS, velocità, direzione, quota, livello dBFS, SNR, RSSI e slot sono nascosti. **Distanza da CCR** mostra la distanza in linea d’aria in chilometri. **Azimut da CCR** mostra la direzione iniziale dal CCR verso le coordinate del rapporto, in gradi in senso orario dal nord geografico. I valori sono disponibili dopo aver impostato la posizione di CCR, per i rapporti con coordinate. **Esporta CSV** scarica le righe filtrate. Per scaricare traccia e waypoint di una radio, fai clic destro sul suo nome o premi **⋯**, poi scegli **Scarica GPX**. Da quel menu, **Modifica anagrafica ID…** apre la voce della radio e precompila l’ID se manca in anagrafica.
+- **Sessioni.** Apri **Menu → Sessione di tracciamento** per creare, salvare, caricare o esportare una sessione. Puoi cambiare sessione durante l’ascolto.
 - **Mappe offline.** Da **Menu → Gestione provider** scegli una fonte autorizzata per il download e, se necessario, imposta un URL XYZ dedicato. Inquadra la zona da zoom 12 in su, poi premi **Scarica mappa offline**. **Solo mappe locali** usa esclusivamente la cache del server. Il browser deve poter raggiungere il server RescueTrack anche quando la connessione a Internet è assente.
 
 ### Configurazione e ascolto
+
+Se il ricevitore è fermo, una fascia ambra sotto i comandi mostra **Ricevitore non in ascolto**. La fascia segnala anche l’avvio e l’arresto in corso. Quando il ricevitore è pronto, nella barra compare **In ascolto** in verde. Gli errori del ricevitore appaiono in rosso con il dettaglio disponibile. Se la console perde il collegamento al server, mostra **Stato del ricevitore non disponibile**.
 
 Installa o seleziona il decoder con `--setup`. A ricevitore fermo apri **Menu → Impostazioni ricevitore** per scegliere l’indice RTL-SDR, il guadagno e le correzioni PPM. Il guadagno a 0 passa alla modalità automatica. **Elenca ricevitori RTL-SDR** esegue la diagnostica di DSD-neo sul server. **Salva** applica i valori dal prossimo **START** e li conserva in `data/receiver.json`. Il TOML fornisce i valori iniziali prima del primo salvataggio. [Esempio TOML](config.example.toml)
 
@@ -142,14 +145,17 @@ Se un’altra scheda modifica lo stesso catalogo mentre lo stai editando, il sal
 ### Mappe online e offline
 
 La mappa usa Leaflet incluso nell'applicazione. Le tracce e i waypoint si formano dagli eventi della sessione. Il popup del marker mostra latitudine e longitudine in gradi decimali. Il popup e l’elenco radio mostrano anche ora locale e anzianità dell’ultima posizione. L’anzianità si aggiorna anche mentre l’acquisizione è ferma. Le posizioni, le tracce e i waypoint rimangono in memoria quando si cambia provider.
+Fai clic destro su un punto qualsiasi della mappa e premi **Copia coordinate**. Il browser copia latitudine e longitudine in gradi decimali, per esempio `45.070100, 7.682100`. Se il browser blocca l’accesso agli appunti, puoi copiare manualmente il testo selezionato.
 
-In **Radio e ID catturati**, espandi una radio per inquadrare l’ultima posizione, scaricare il GPX o aprire il ramo **Waypoint ricevuti**. Il ramo mostra data, ora locale e coordinate di ogni waypoint, dal più recente. Seleziona un waypoint per centrare la mappa e aprirne il popup. I rami aperti restano espansi quando arrivano nuovi dati.
+In **Radio e ID catturati**, usa la spunta accanto a una radio per mostrare o nascondere insieme l’ultima posizione, la traccia e i waypoint sulla mappa. La scelta vale fino al ricaricamento della pagina e riguarda solo la mappa. Espandi una radio per inquadrare l’ultima posizione, scaricare il GPX o aprire il ramo **Waypoint ricevuti**. Il ramo mostra data, ora locale e coordinate di ogni waypoint, dal più recente. Selezionare l’ultima posizione o un waypoint rende visibile la radio, centra la mappa e apre il popup. I rami aperti restano espansi quando arrivano nuovi dati.
 
 Il selettore offre inizialmente OpenStreetMap, OpenTopoMap e FreeMap. In **Menu → Gestione provider** puoi aggiungere, modificare, rimuovere o ripristinare i provider. Imposta nome, attribuzione, zoom massimo e URL XYZ con `{z}`, `{x}` e `{y}`. Abilita il download offline solo se la fonte lo permette. Se lasci vuoto l’URL dedicato al download, RescueTrack usa l’URL online. Ogni URL nella tabella TOML `[offline_tile_urls]` imposta la fonte dedicata e abilita il download offline per il provider predefinito corrispondente. Dal primo salvataggio la console usa il catalogo in `data/providers.json`. **Ripristina provider predefiniti** ripropone i provider iniziali con le impostazioni del TOML.
 
+In **Gestione provider**, seleziona **Mappa predefinita** accanto alla mappa da aprire a ogni caricamento della console. L’impostazione iniziale è FreeMap. Il selettore **Cartografia** cambia la mappa per la pagina aperta. **Cache offline (MB)** imposta lo spazio massimo per i tasselli scaricati di ciascun provider, inizialmente **500 MB** (500.000.000 byte). A **0 MB** la cache offline del provider viene svuotata e i suoi download vengono disabilitati. Quando serve spazio, RescueTrack rimuove i tasselli salvati da più tempo. Se la vista da scaricare supera il limite, aumenta la cache o riduci l’area inquadrata.
+
 Nella colonna sinistra, **Tracce GPX e waypoint** elenca i livelli importati. **Carica GPX…** apre tracce, rotte e waypoint da file fino a 8 MiB. Puoi nascondere, inquadrare o rimuovere ogni livello. I livelli importati restano disponibili fino al ricaricamento della pagina e sono indipendenti dalla sessione e dalle sue esportazioni.
 
-Lo stesso pannello include i waypoint fissi **Ricevitore** e **C2** (Centro di Comando e Controllo). Per entrambi, apri **⋯** e scegli **Imposta posizione…**. Inserisci le coordinate in gradi decimali oppure incolla una coppia come `45.0701, 7.6821` o `45,0701; 7,6821`. Usa **Mostra anteprima sulla mappa** per controllare il punto prima di salvare. I waypoint sono salvati in questo browser. Puoi nasconderli con la casella di spunta oppure usare **Inquadra** nel menu **⋯**.
+Lo stesso pannello include i waypoint fissi **Ricevitore** e **CCR** (Centro di Comando e Controllo). Per entrambi, apri **⋯** e scegli **Imposta posizione…**. Inserisci le coordinate in gradi decimali oppure incolla una coppia come `45.0701, 7.6821` o `45,0701; 7,6821`. Usa **Mostra anteprima sulla mappa** per controllare il punto prima di salvare. I waypoint sono salvati in questo browser. Puoi nasconderli con la casella di spunta oppure usare **Inquadra** nel menu **⋯**.
 
 Per preparare una zona, seleziona la mappa, inquadra l’area da **zoom 12** in su e premi **Scarica mappa offline**. Il pulsante salva i tasselli visibili al livello corrente, entro il dettaglio disponibile dalla fonte. Scarica i tasselli mancanti, illeggibili o più vecchi di 30 giorni. Al termine compare «Mappa pronta offline». Prima di uscire sul campo attiva **Solo mappe locali** e verifica l’area ai livelli di zoom che userai. In questa modalità la cartografia usa solo i tasselli salvati e segnala le aree scoperte. La scelta resta attiva nello stesso browser dopo il riavvio del server. **Vai alla vista offline** torna all’ultima inquadratura scaricata per il provider selezionato. In modalità online, il provider riceve richieste per i tasselli mancanti, da cui può ricavare l’area inquadrata.
 
@@ -161,7 +167,7 @@ Le righe degli SMS sono evidenziate in ambra. Una busta accanto all’ID della r
 
 ![Log della console web con filtri, scelta delle colonne, esportazione CSV ed eventi GPS simulati](docs/screenshots/log.png)
 
-La tabella delle comunicazioni mostra anche i rapporti senza coordinate utilizzabili. **Esporta CSV** salva le righe filtrate in UTF-8 con la virgola come separatore. Il file include tutti i campi del log del server, anche quelli nascosti nella tabella. **Distanza da C2** e **Azimut da C2** sono calcolati nel browser e visibili solo nella tabella.
+La tabella delle comunicazioni mostra anche i rapporti senza coordinate utilizzabili. **Esporta CSV** salva le righe filtrate in UTF-8 con la virgola come separatore. Il file include tutti i campi del log del server, anche quelli nascosti nella tabella. **Distanza da CCR** e **Azimut da CCR** sono calcolati nel browser e visibili solo nella tabella.
 
 **Menu → Log del decoder** mostra gli ultimi 64 KiB dell’acquisizione in corso o dell’ultima disponibile. La vista si aggiorna mentre è aperta. I log diagnostici completi si trovano nei file `decoder.log` sul server.
 
@@ -173,22 +179,24 @@ La rilettura di `decoder.log` recupera anche i waypoint degli SMS. Le nuove acqu
 
 ### Sessioni di tracciamento
 
-Una sessione raccoglie le tracce e i waypoint ricevuti da tutte le radio. **STOP** interrompe la ricezione e **START** la riprende nella stessa sessione.
+Una sessione raccoglie tracce, waypoint e SMS di tutte le radio. **STOP** interrompe la ricezione e **START** la riprende nella stessa sessione.
 
-- **Menu → Sessione di tracciamento → Salva sessione come…** esporta una copia `.rtsession` che puoi riaprire in seguito.
-- **Nuova sessione** azzera la mappa e **Apri sessione…** carica una copia salvata. Entrambe le operazioni richiedono il ricevitore fermo. Se la sessione corrente contiene punti, la console la conserva prima in un file datato. Il log delle comunicazioni resta disponibile fino al riavvio del server, entro il limite di 500 rapporti.
-- Ogni punto valido viene salvato automaticamente prima della visualizzazione. Al prossimo avvio, anche dopo un crash, la console ricostruisce marker e tracce dai punti già registrati nella sessione attiva.
+- **Nuova sessione** svuota l’elenco radio, le tracce e i waypoint della sessione e il log delle comunicazioni. Se ci sono modifiche da salvare, puoi scaricare una copia, proseguire senza salvarla o annullare.
+- **Salva sessione come…** scarica una copia `.rtsession`. **Carica sessione…** riapre una copia (fino a 64 MiB) e ripristina le radio con posizioni o SMS, le tracce, i waypoint e il log di voce e SMS. La console chiede se salvare eventuali modifiche anche prima del caricamento.
+- **Esporta sessione…** scarica uno ZIP con un unico GPX che contiene tutte le tracce e i waypoint, e un CSV con tutti gli SMS, anche quelli senza coordinate.
+- Se il ricevitore è in ascolto, al cambio di sessione RescueTrack termina l’acquisizione corrente e la riavvia automaticamente sulla stessa frequenza. I dati elaborati durante la chiusura del decoder appartengono alla sessione precedente.
 
-La sessione attiva e le copie datate si trovano in `~/RescueTrack/data/sessions/` con la configurazione predefinita. Con `--config` alternativo si trovano in `data/sessions/` accanto al TOML. Su Linux la console riserva la cartella delle sessioni e il database attivo al proprietario. I permessi della sessione attiva vengono corretti alla riapertura.
+La sessione attiva e le copie datate si trovano in `~/RescueTrack/data/sessions/` con la configurazione predefinita. Con `--config` alternativo si trovano in `data/sessions/` accanto al TOML. Su Linux la console riserva la cartella e il database attivo al proprietario. Un blocco limita l’accesso alla sessione attiva a un server alla volta.
 
-Il file `.rtsession` è una copia del database SQLite. Contiene punti GPS, waypoint e il registro di recupero delle acquisizioni, che conserva i percorsi assoluti dei file `positions.tsv` sul server e gli offset in byte già elaborati. Quando apri una copia dalla console, RescueTrack carica soltanto i punti GPS e i waypoint. I rapporti diagnostici rimangono nei log del decoder. L’archivio GPX per radio continua a essere aggiornato durante la ricezione.
+Il file `.rtsession` è una copia del database SQLite. Contiene punti GPS, waypoint, SMS, eventi voce e il registro di recupero dell’acquisizione con i percorsi dei file `positions.tsv` e gli offset già elaborati. Le copie precedenti a questa funzione possono contenere SMS senza destinatario. Il log mostra fino a 500 rapporti. Le nuove righe voce vengono rilevate dalle intestazioni DMR decodificate durante l’ascolto. L’archivio GPX per radio continua a essere aggiornato durante la ricezione.
 
 | Cosa vuoi conservare | Dove trovarlo |
 | --- | --- |
 | Eventi visibili nel log della console | **Esporta CSV** nel pannello del log |
 | Posizioni e diagnostica originali del decoder | `data/raw/`, in una cartella per acquisizione |
 | Archivio GPS per radio | `~/RescueTrack/data/<ID>/<ID>.gpx` per il profilo personale predefinito, `data/gpx/<ID>/<ID>.gpx` accanto a un TOML alternativo e `/var/lib/rescuetrack/data/gpx/<ID>/<ID>.gpx` per il servizio di sistema. L’impostazione `gpx_dir` del TOML ha precedenza. |
-| Una copia riapribile della sessione GPS | **Menu → Sessione di tracciamento → Salva sessione come…** |
+| Tutte le tracce e i waypoint, più gli SMS | **Menu → Sessione di tracciamento → Esporta sessione…** |
+| Una copia riapribile della sessione | **Menu → Sessione di tracciamento → Salva sessione come…** |
 
 ## Comandi da terminale
 

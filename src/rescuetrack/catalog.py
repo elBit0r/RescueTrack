@@ -36,7 +36,7 @@ class Catalog:
                            if config.frequency_hz is None else Channel("Canale configurato", config.frequency_hz))
         initial_profile = Profile(1234567, "Radio di esempio", "ID dimostrativo per la beta")
         self.defaults = {"channels": [asdict(initial_channel)], "profiles": [asdict(initial_profile)],
-                         "default_frequency": None}
+                         "default_frequency": None, "auto_listen": False}
 
     def lock(self):
         return file_lock(self.path.with_suffix(".lock"))
@@ -46,7 +46,9 @@ class Catalog:
 
     @staticmethod
     def revision(records, key):
-        state = (records[key], records["default_frequency"] if key == "channels" else None)
+        state = (records[key], None)
+        if key == "channels":
+            state = (records[key], records["default_frequency"], records["auto_listen"])
         return sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()
 
     def read_stored(self):
@@ -65,7 +67,7 @@ class Catalog:
             finally:
                 temporary.unlink(missing_ok=True)
 
-    def store(self, key, records, *, previous, default_frequency=...):
+    def store(self, key, records, *, previous, default_frequency=..., auto_listen=...):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.lock():
             stored = self.read_stored()
@@ -84,6 +86,10 @@ class Catalog:
                 ):
                     raise ValueError("Scegli una frequenza predefinita presente nell’elenco dei canali.")
                 saved["default_frequency"] = default_frequency
+                if auto_listen is not ...:
+                    if type(auto_listen) is not bool:
+                        raise ValueError("L’ascolto automatico richiede un valore booleano.")
+                    saved["auto_listen"] = auto_listen
             self.write(saved)
 
 
