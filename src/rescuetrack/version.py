@@ -1,3 +1,3 @@
 """Versione di RescueTrack, condivisa da pacchetto, CLI e console."""
 
-__version__ = "0.2.2"
+__version__ = "0.2.3"
