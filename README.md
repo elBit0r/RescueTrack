@@ -23,7 +23,7 @@ Linux è la piattaforma di riferimento. Serve Python 3.11 o successivo. Per gene
 Esegui `./build_deb.sh` su un sistema con Bash, Python 3 e `dpkg-deb`. Lo script genera in `build/deb/` un pacchetto `rescuetrack` per Debian 13 AMD64 e uno per Ubuntu 26.04 AMD64. Scegli il file della tua distribuzione. Esempio per Ubuntu 26.04:
 
 ```bash
-sudo apt install ./build/deb/rescuetrack_0.2.4-3~ubuntu26.04.1_amd64.deb
+sudo apt install ./build/deb/rescuetrack_0.2.5-3~ubuntu26.04.1_amd64.deb
 ```
 
 ### Build su Raspberry Pi OS
@@ -36,8 +36,8 @@ Esempio per Raspberry Pi OS 13 ARM64:
 
 ```bash
 ./build_raspbian.sh victor@172.16.10.10
-scp build/deb/rescuetrack_0.2.4-3~rpi13u1_arm64.deb victor@172.16.10.10:
-ssh -t victor@172.16.10.10 'sudo apt install ./rescuetrack_0.2.4-3~rpi13u1_arm64.deb'
+scp build/deb/rescuetrack_0.2.5-3~rpi13u1_arm64.deb victor@172.16.10.10:
+ssh -t victor@172.16.10.10 'sudo apt install ./rescuetrack_0.2.5-3~rpi13u1_arm64.deb'
 ```
 
 ### Avvio manuale personale
