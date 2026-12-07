@@ -146,6 +146,7 @@ class WebRegressionTests(TestCase):
         state = self.console.snapshot(None, ("",) * 4)
         self.assertFalse(state["recording"])
         self.assertEqual(state["logAudioIds"][:3], [None, None, None])
+        self.assertEqual(state["logAudioDurationsMs"], [None, None, None, 500])
         self.assertEqual(self.console.audio_path(state["logAudioIds"][3]), calls / "first_GROUP_call.wav")
 
         destination = self.session.path.with_name("audio.zip")

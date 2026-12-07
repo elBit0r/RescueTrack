@@ -90,7 +90,10 @@
           <a id="export-log" class="button" data-icon="Scarica" href="/export/log.csv">Esporta CSV</a>
         </div>
       </div>
-      <audio id="call-player" controls preload="none" aria-label="Registrazione della chiamata" hidden></audio>
+      <div id="call-playback" class="toolbar" hidden>
+        <audio id="call-player" controls preload="none" aria-label="Registrazione della chiamata"></audio>
+        <button id="close-call-player" type="button">Chiudi player</button>
+      </div>
       <form class="toolbar" id="filters">
         <label>ID radio <input name="radio" type="search" inputmode="numeric"></label>
         <label>Operatore <input name="name" type="search"></label>

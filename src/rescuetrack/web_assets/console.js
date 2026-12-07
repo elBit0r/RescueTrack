@@ -44,7 +44,9 @@ let logSignature;
 let logRows = [];
 let logSmsIds = [];
 let logAudioIds = [];
+let logAudioDurations = [];
 const callPlayer = $("#call-player");
+const callPlayback = $("#call-playback");
 let smsSenders = {};
 const readSmsKey = "rescuetrack-read-sms";
 let readSms = new Set(JSON.parse(localStorage.getItem(readSmsKey) ?? "[]"));
@@ -395,18 +397,19 @@ function updateSmsBadges() {
     }
 }
 
-function showLog(rows, kinds, smsIds, audioIds) {
+function showLog(rows, kinds, smsIds, audioIds, audioDurations = []) {
     const select = filters.elements.kind;
     const selected = select.value;
     const options = [...new Set([...(selected ? [selected] : []), ...kinds])];
     select.replaceChildren(new Option("Tutti i tipi", ""), ...options.map(kind => new Option(kind, kind)));
     select.value = selected;
-    const signature = JSON.stringify([rows, smsIds, audioIds]);
+    const signature = JSON.stringify([rows, smsIds, audioIds, audioDurations]);
     if (signature === logSignature) return;
     logSignature = signature;
     logRows = rows;
     logSmsIds = smsIds;
     logAudioIds = audioIds;
+    logAudioDurations = audioDurations;
     renderLogRows();
 }
 
@@ -415,6 +418,7 @@ const logRssiColumn = 11;
 const logColumnsStorageKey = "rescuetrack-log-columns";
 const distanceFormat = new Intl.NumberFormat("it-IT", {maximumFractionDigits: 3});
 const azimuthFormat = new Intl.NumberFormat("it-IT", {maximumFractionDigits: 1});
+const audioSecondsFormat = new Intl.NumberFormat("it-IT", {minimumIntegerDigits: 2, maximumFractionDigits: 3});
 
 function c2Measurements(coordinates) {
     if (!c2Position || !coordinates) return ["", ""];
@@ -474,6 +478,12 @@ function renderLogRows() {
                 play.setAttribute("aria-label", "Riproduci chiamata");
                 if (audioId === focusedAudio) focusedButton = play;
                 cell.append(" ", play);
+                const duration = logAudioDurations[rowIndex];
+                if (duration != null) {
+                    const minutes = Math.floor(duration / 60000);
+                    const seconds = audioSecondsFormat.format((duration % 60000) / 1000);
+                    cell.append(" ", element("span", `${minutes}:${seconds}`));
+                }
             }
             tr.append(cell);
         }
@@ -483,11 +493,20 @@ function renderLogRows() {
     focusedButton?.focus({preventScroll: true});
 }
 
+function closeCallPlayer() {
+    callPlayer.pause();
+    callPlayer.removeAttribute("src");
+    callPlayer.load();
+    callPlayback.hidden = true;
+}
+
+$("#close-call-player").addEventListener("click", closeCallPlayer);
+
 log.addEventListener("click", async event => {
     const audioId = event.target.closest("button[data-recording]")?.dataset.recording;
     if (audioId) {
         callPlayer.src = "/api/recordings/" + audioId;
-        callPlayer.hidden = false;
+        callPlayback.hidden = false;
         try {
             await callPlayer.play();
         } catch (error) {
@@ -1123,12 +1142,9 @@ async function refresh() {
         revision = data.revision;
         smsSenders = data.sms;
         if (latestState && latestState.sessionId !== data.sessionId) {
-            callPlayer.pause();
-            callPlayer.removeAttribute("src");
-            callPlayer.load();
-            callPlayer.hidden = true;
+            closeCallPlayer();
         }
-        showLog(data.log, data.kinds, data.logSmsIds, data.logAudioIds);
+        showLog(data.log, data.kinds, data.logSmsIds, data.logAudioIds, data.logAudioDurationsMs);
         updateSmsBadges();
         showProviders(data.providers);
         showMapJob(data.mapJob);

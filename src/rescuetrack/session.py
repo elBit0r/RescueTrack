@@ -9,12 +9,13 @@ import sqlite3
 import stat
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
+from wave import Error as WaveError, open as open_wave
 
 from .models import Communication, Position
 from .tracking import point_key
 
 
-SESSION_VERSION = 7
+SESSION_VERSION = 8
 ACTIVE_NAME = "session-active.sqlite3"
 CREATE_POINTS = """
 CREATE TABLE points (
@@ -150,7 +151,7 @@ def decimal_text(value):
 
 def load_points(database):
     version = database.execute("PRAGMA user_version").fetchone()[0]
-    if version not in (1, 2, 3, 4, 5, 6, SESSION_VERSION):
+    if version not in (1, 2, 3, 4, 5, 6, 7, SESSION_VERSION):
         raise ValueError("Formato della sessione non riconosciuto.")
     events = []
     query = SELECT_POINTS.format(sms_text="NULL" if version == 1 else "sms_text",
@@ -254,7 +255,7 @@ class TrackingSession:
                 database.execute(CREATE_POINTS)
             elif version == 1:
                 database.execute("ALTER TABLE points ADD COLUMN sms_text TEXT")
-            elif version not in (2, 3, 4, 5, 6, SESSION_VERSION):
+            elif version not in (2, 3, 4, 5, 6, 7, SESSION_VERSION):
                 raise ValueError("Versione della sessione attiva non supportata.")
             if version < 3:
                 database.execute(CREATE_CAPTURES)
@@ -296,6 +297,18 @@ class TrackingSession:
                         communication INTEGER UNIQUE
                     )
                 """)
+            if version < 8:
+                database.execute("ALTER TABLE recordings ADD COLUMN duration_ms INTEGER")
+            if version == 7:
+                for identifier, path in database.execute("SELECT id, path FROM recordings").fetchall():
+                    if not Path(path).is_file():
+                        continue
+                    try:
+                        with open_wave(path, "rb") as wav:
+                            duration = round(wav.getnframes() * 1000 / wav.getframerate())
+                    except (OSError, EOFError, WaveError):
+                        continue
+                    database.execute("UPDATE recordings SET duration_ms = ? WHERE id = ?", (duration, identifier))
             if version != SESSION_VERSION:
                 database.execute(f"PRAGMA user_version = {SESSION_VERSION}")
 
@@ -349,18 +362,21 @@ class TrackingSession:
                 ).fetchone():
                     communication = rows[0][0]
             inserted = database.execute("""
-                INSERT INTO recordings VALUES (?, ?, ?, ?) ON CONFLICT(path) DO NOTHING
-            """, (uuid4().hex, str(recording.path), utc_text(recording.started), communication)).rowcount
+                INSERT INTO recordings (id, path, started, communication, duration_ms)
+                VALUES (?, ?, ?, ?, ?) ON CONFLICT(path) DO NOTHING
+            """, (uuid4().hex, str(recording.path), utc_text(recording.started),
+                  communication, recording.duration_ms)).rowcount
             if inserted:
                 database.execute("UPDATE session_state SET unsaved = 1")
             return bool(inserted)
 
     def recording_links(self):
         with self.connect() as database:
-            return dict(database.execute("""
-                SELECT communication, id FROM recordings
+            rows = database.execute("""
+                SELECT communication, id, duration_ms FROM recordings
                 WHERE communication >= (SELECT coalesce(max(rowid), 0) - 499 FROM communications)
-            """))
+            """)
+            return {communication: (identifier, duration) for communication, identifier, duration in rows}
 
     def recording_path(self, identifier):
         with self.connect() as database:

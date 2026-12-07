@@ -114,6 +114,7 @@ class Console:
             profiles = {item["radio_id"]: item for item in records["profiles"]}
             rows, kinds = self.log_rows(filters, profiles)
             audio = self.session.recording_links()
+            log_audio = [audio.get(event.communication_id, (None, None)) for _, _, event in rows]
             sms = {sms_id: event.radio_id for event, sms_id in self.log if sms_id}
             frequency = self.config.frequency_hz
             if self.thread is None and records["default_frequency"] is not None:
@@ -126,7 +127,8 @@ class Console:
                 "frequency": frequency,
                 "log": [row for row, _, _ in rows],
                 "logSmsIds": [sms_id for _, sms_id, _ in rows],
-                "logAudioIds": [audio.get(event.communication_id) for _, _, event in rows],
+                "logAudioIds": [identifier for identifier, _ in log_audio],
+                "logAudioDurationsMs": [duration for _, duration in log_audio],
                 "recording": self.recording,
                 "sms": sms,
                 "kinds": kinds,
