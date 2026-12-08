@@ -2,6 +2,7 @@
 import csv
 import io
 import json
+import logging
 import os
 import re
 import socket
@@ -10,7 +11,7 @@ import subprocess
 from collections import deque
 from dataclasses import asdict, replace
 from decimal import InvalidOperation
-from hmac import compare_digest
+from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import ip_address
 from pathlib import Path
@@ -18,6 +19,7 @@ from shutil import copyfileobj, which
 from sqlite3 import Error as SQLiteError
 from tempfile import TemporaryDirectory, TemporaryFile
 from threading import Event, RLock, Thread
+from time import monotonic
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
 from xml.etree.ElementTree import ParseError
@@ -38,7 +40,9 @@ from .records_csv import parse_records, render_records
 from .session import ACTIVE_NAME, TrackingSession, prepare_session_directory
 from .symbols import SYMBOLS
 from .tracking import Operator
+from .version import __version__
 from .web_access import WebAccess
+from .web_auth import WebAuth, hash_password
 from .web_maps import WebMaps
 from .web_preferences import receiver_preferences, save_preferences
 from .web_settings import WebSettings, valid_password
@@ -46,6 +50,7 @@ from .web_tls import tls_context
 
 
 ROOT = Path(__file__).parent
+LOGGER = logging.getLogger(__name__)
 CATALOG_CSV = {"channels": "canali.csv", "profiles": "anagrafica-id.csv"}
 CATALOG_BODY_LIMIT = 8 * 1024 * 1024
 GPX_BODY_LIMIT = 8 * 1024 * 1024
@@ -217,10 +222,14 @@ class Console:
             links = {}
             rows = []
             for index, (filename, started, communication) in enumerate(recordings, 1):
-                path = self.recording_file(Path(filename))
+                try:
+                    source = self.recording_file(Path(filename)).open("rb")
+                except FileNotFoundError:
+                    continue
                 stamp = started[:19].replace("-", "").replace(":", "")
                 entry = f"audio/{index:08d}_{stamp}Z.wav"
-                archive.write(path, entry)
+                with source, archive.open(entry, "w", force_zip64=True) as target:
+                    copyfileobj(source, target)
                 if communication is not None:
                     links[communication] = entry
                 else:
@@ -310,6 +319,11 @@ class Console:
             decoder = self.config.decoder
         return {"settings": settings, "decoder": decoder, "available": which(decoder) is not None}
 
+    def health(self):
+        with self.lock:
+            healthy = not (self.closing or self.state in {"starting", "retrying", "error", "stopping"})
+            return {"ok": healthy, "receiver": self.state}, 200 if healthy else 503
+
     def store_receiver(self, payload):
         settings = validate_receiver(payload)
         with self.lock:
@@ -374,8 +388,6 @@ class Console:
                 raise ValueError("Attendi la fine della diagnostica.")
             if type(frequency) is not int or not 1 <= frequency <= 2**32 - 1:
                 raise ValueError("Inserire una frequenza valida in Hz.")
-            if not which(self.config.decoder):
-                raise ValueError("Decoder non disponibile. Eseguire rescuetrack --setup o verificare il percorso del decoder.")
             self.config = replace(self.config, frequency_hz=frequency)
             self.stop_requested.clear()
             self.state = "starting"
@@ -401,6 +413,7 @@ class Console:
             with self.lock:
                 if self.state != "error":
                     self.state = "stopped"
+                    self.message = ""
                 self.thread = None
 
     def recovered(self, event):
@@ -421,29 +434,59 @@ class Console:
             elif isinstance(event, Recording):
                 if self.session.append_recording(event):
                     self.revision += 1
-            elif event.state == "tracking_reconciled":
+            elif event.state in {"tracking_reconciled", "retention_applied"}:
                 self.revision += 1
             elif event.state == "decoder_log":
                 self.decoder_log = Path(event.message)
-            else:
-                if event.state == "error" or (event.state == "active" and self.state == "starting"):
+            elif not self.stop_requested.is_set():
+                if event.state in {"starting", "retrying", "error", "active"}:
                     self.state = event.state
-                if event.message and event.state != "active":
+                    self.message = "" if event.state == "active" else event.message
+                elif event.message:
                     self.message = event.message
 
 
 class Server(ThreadingHTTPServer):
-    def __init__(self, address, console, credential, context, hostname, access):
+    def __init__(self, address, console, auth, context, hostname, access):
         ip, port = address
         if ip.version == 6:
             self.address_family = socket.AF_INET6
         self.bind_ip = ip
         self.console = console
-        self.credential = credential
+        self.auth = auth
         self.context = context
         self.hostname = hostname
         self.access = access
+        self.notify_socket = os.environ.get("NOTIFY_SOCKET")
+        if self.notify_socket and self.notify_socket.startswith("@"):
+            self.notify_socket = "\0" + self.notify_socket[1:]
+        self.watchdog_interval = 0
+        self.watchdog_at = 0
+        if self.notify_socket:
+            try:
+                watchdog_pid = int(os.environ.get("WATCHDOG_PID", os.getpid()))
+                watchdog_usec = int(os.environ.get("WATCHDOG_USEC", "0"))
+                if watchdog_pid == os.getpid() and watchdog_usec > 0:
+                    self.watchdog_interval = watchdog_usec / 2_000_000
+            except (ValueError, OverflowError):
+                LOGGER.warning("Configurazione del watchdog systemd non valida.")
         super().__init__((str(ip), port), Handler)
+
+    def notify_systemd(self, message):
+        if self.notify_socket:
+            try:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as notifier:
+                    notifier.setblocking(False)
+                    notifier.sendto(message, self.notify_socket)
+            except OSError as error:
+                LOGGER.warning("Notifica systemd non inviata: %s", error)
+
+    def service_actions(self):
+        # A heartbeat from the serving loop stops if the loop stalls.
+        now = monotonic()
+        if self.watchdog_interval and now >= self.watchdog_at:
+            self.notify_systemd(b"WATCHDOG=1")
+            self.watchdog_at = now + self.watchdog_interval
 
     def finish_request(self, request, client_address):
         request.settimeout(10)
@@ -459,7 +502,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
-    def headers_for(self, size, content_type, status, *, authenticate=False, filename=None, byte_range=None):
+    def headers_for(self, size, content_type, status, *, authenticate=False, filename=None, byte_range=None, retry_after=0):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(size))
@@ -476,6 +519,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header("Content-Range", byte_range)
         if authenticate:
             self.send_header("WWW-Authenticate", 'Basic realm="RescueTrack", charset="UTF-8"')
+        if retry_after:
+            self.send_header("Retry-After", str(retry_after))
         if filename:
             self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
         self.end_headers()
@@ -541,10 +586,18 @@ class Handler(BaseHTTPRequestHandler):
         if not valid_host:
             self.json({"error": "Host non valido."}, 400)
             return False
-        credential = self.server.credential
-        if credential and not compare_digest(self.headers.get("Authorization", "").encode(), credential):
-            self.reply(b"Autenticazione richiesta", "text/plain", 401, authenticate=True)
-            return False
+        if self.server.auth is not None:
+            authorization = self.headers.get("Authorization")
+            ip = self.client_address[0]
+            accepted, retry_after = self.server.auth.check(ip, authorization)
+            if retry_after:
+                self.reply(b"Troppi tentativi di autenticazione", "text/plain", 429, retry_after=retry_after)
+                return False
+            if not accepted:
+                if authorization is not None:
+                    LOGGER.warning("Autenticazione web fallita da %s", ip)
+                self.reply(b"Autenticazione richiesta", "text/plain", 401, authenticate=True)
+                return False
         return True
 
     def do_GET(self):
@@ -558,7 +611,13 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path in ASSETS:
                 asset, content_type = ASSETS[path]
-                self.reply(asset.read_bytes(), content_type)
+                body = asset.read_bytes()
+                if path == "/":
+                    body = body.replace(b"{{version}}", escape(__version__).encode("utf-8"))
+                self.reply(body, content_type)
+            elif path == "/healthz":
+                body, status = console.health()
+                self.json(body, status)
             elif path == "/api/bootstrap":
                 self.json({"providers": console.maps.providers(), "logHeaders": ("Tipo", *HEADERS[1:]),
                            "icons": SYMBOLS, "configuredFrequency": console.configured_frequency})
@@ -714,35 +773,39 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def run(config_path, bind, port, password_file):
-    from base64 import b64encode
     from signal import SIGTERM, signal
 
-    settings = WebSettings.load(config_path)
-    bind = bind if bind is not None else settings.bind
-    port = port if port is not None else settings.port
-    password = settings.password
-    if password_file is not None:
-        password = password_file.read_text(encoding="utf-8").rstrip("\r\n")
-        if not valid_password(password):
-            raise ValueError("Il file della password deve contenere una password.")
-    if not bind.is_loopback and password is None:
-        raise ValueError("Per un indirizzo non locale configura la password con --setup o --password-file.")
-    credential = b"Basic " + b64encode(f"{settings.username}:{password}".encode()) if password is not None else None
-
-    initialize_storage(config_path)
-    config = Config.load(config_path) if config_path.exists() else Config.defaults(config_path)
-    if settings.decoder is not None:
-        config = replace(config, decoder=settings.decoder)
-    context = tls_context(config_path, config, bind)
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     data = data_directory(config_path)
     directory = data / "sessions"
     prepare_session_directory(directory)
     with file_lock(directory / ".session.lock", wait=False):
+        settings = WebSettings.load(config_path)
+        bind = bind if bind is not None else settings.bind
+        port = port if port is not None else settings.port
+        password_hash = settings.password_hash
+        if password_file is not None:
+            password = password_file.read_text(encoding="utf-8").rstrip("\r\n")
+            if not valid_password(password):
+                raise ValueError("Il file della password deve contenere una password.")
+            password_hash = hash_password(password)
+            del password
+        if not bind.is_loopback and password_hash is None:
+            raise ValueError("Per un indirizzo non locale configura la password con --setup o --password-file.")
+        if settings.legacy_password:
+            settings.save(config_path)
+        auth = WebAuth(settings.username, password_hash) if password_hash is not None else None
+
+        initialize_storage(config_path)
+        config = Config.load(config_path) if config_path.exists() else Config.defaults(config_path)
+        if settings.decoder is not None:
+            config = replace(config, decoder=settings.decoder)
+        context = tls_context(config_path, config, bind)
         maps = WebMaps(data / "maps", config)
         console = Console(config, TrackingSession(directory / ACTIVE_NAME), Catalog(config_path, config),
                           maps, data / "receiver.json")
-        access = WebAccess(data / "web-access.sqlite3", settings.username if credential else None)
-        with Server((bind, port), console, credential, context, config.web_hostname, access) as server:
+        access = WebAccess(data / "web-access.sqlite3", settings.username if auth is not None else None)
+        with Server((bind, port), console, auth, context, config.web_hostname, access) as server:
             def interrupt(signum, frame):
                 raise KeyboardInterrupt
 
@@ -750,14 +813,9 @@ def run(config_path, bind, port, password_file):
             try:
                 console.start_if_configured()
                 host = config.web_hostname or (f"[{bind}]" if bind.version == 6 else str(bind))
-                print(f"RescueTrack Web · https://{host}:{server.server_port}", flush=True)
-                notify_socket = os.environ.get("NOTIFY_SOCKET")
-                if notify_socket:
-                    if notify_socket.startswith("@"):
-                        notify_socket = "\0" + notify_socket[1:]
-                    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as notifier:
-                        notifier.sendto(b"READY=1", notify_socket)
-                server.serve_forever()
+                LOGGER.info("RescueTrack Web · https://%s:%d", host, server.server_port)
+                server.notify_systemd(b"READY=1")
+                server.serve_forever(poll_interval=min(0.5, (server.watchdog_interval or 1) / 2))
             finally:
                 signal(SIGTERM, previous)
                 map_worker = maps.cancel(closing=True)

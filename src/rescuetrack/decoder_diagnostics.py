@@ -2,6 +2,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
 import re
+from time import monotonic
 from typing import BinaryIO, Callable
 
 from .dmr_sms import ShortDataSms
@@ -26,6 +27,7 @@ class DsdNeoDiagnostics:
         self.rtl_open_failed = False
         self.sync_time = None
         self.sync_received = None
+        self.last_sync_at = None
         self.started_at = started_at
         self.log_modified_at = log_modified_at
         self.previous_sync = None
@@ -48,6 +50,10 @@ class DsdNeoDiagnostics:
                     or ("RTL device index" in line and "out of range" in line)):
                 self.rtl_open_failed = True
             if match := SYNC.match(line):
+                if line[match.end():].strip().lower() == "no sync":
+                    self.sync_time = self.sync_received = None
+                    continue
+                self.last_sync_at = monotonic()
                 self.sync_time = match[1]
                 self.sync_received = self.resolve_sync_time()
                 self.voice.sync(line)

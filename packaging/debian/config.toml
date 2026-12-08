@@ -3,6 +3,12 @@
 # frequency_hz = 433450000
 decoder = "dsd-neo"
 rtl_device = 0
+# Minuti senza Sync prima di riavviare il decoder (0 disabilita il controllo).
+# sync_timeout_minutes = 5
+# Retention delle catture consolidate, disattivata per impostazione predefinita.
+# decoder_retention_days = 0
+# audio_retention_days = 0
+# capture_retention_mib = 0
 
 # HTTPS è sempre attivo. Imposta entrambi i percorsi per usare i tuoi file PEM.
 # tls_cert_file = "certificati/fullchain.pem"

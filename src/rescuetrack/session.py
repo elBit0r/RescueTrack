@@ -373,10 +373,11 @@ class TrackingSession:
     def recording_links(self):
         with self.connect() as database:
             rows = database.execute("""
-                SELECT communication, id, duration_ms FROM recordings
+                SELECT communication, id, duration_ms, path FROM recordings
                 WHERE communication >= (SELECT coalesce(max(rowid), 0) - 499 FROM communications)
             """)
-            return {communication: (identifier, duration) for communication, identifier, duration in rows}
+            return {communication: (identifier, duration) for communication, identifier, duration, path in rows
+                    if Path(path).is_file()}
 
     def recording_path(self, identifier):
         with self.connect() as database:

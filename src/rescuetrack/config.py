@@ -66,6 +66,10 @@ class Config:
     tls_cert_file: Path | None = None
     tls_key_file: Path | None = None
     web_hostname: str | None = None
+    sync_timeout_minutes: int = 5
+    decoder_retention_days: int = 0
+    audio_retention_days: int = 0
+    capture_retention_mib: int = 0
 
     @classmethod
     def defaults(cls, path: Path) -> "Config":
@@ -98,6 +102,11 @@ class Config:
             values["web_hostname"] = hostname.lower()
         config = cls(**values)
         validate_receiver({key: getattr(config, key) for key in RECEIVER_FIELDS})
+        for key in ("sync_timeout_minutes", "decoder_retention_days", "audio_retention_days",
+                    "capture_retention_mib"):
+            value = getattr(config, key)
+            if type(value) is not int or value < 0:
+                raise ValueError(f"{key} deve essere un intero non negativo")
         if not isinstance(config.offline_tile_urls, dict):
             raise ValueError("offline_tile_urls deve essere una tabella TOML")
         for provider, template in config.offline_tile_urls.items():

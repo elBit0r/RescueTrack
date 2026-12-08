@@ -1,0 +1,16 @@
+rescuetrack (0.2.6-1) UNRELEASED; urgency=medium
+
+  * Recover unfinished DMR captures and checkpoint processed logs.
+  * Add configurable retention for decoder logs and recorded audio.
+  * Update web authentication and receiver health monitoring.
+
+ -- victor <victor@unirc.eu>  Tue, 08 Dec 2026 13:48:24 +0100
+
+rescuetrack (0.2.5-4) UNRELEASED; urgency=medium
+
+  * Use rescuetrack as the default web username for new profiles.
+  * Require an explicit SSH target for remote Raspberry Pi builds.
+  * Include Debian copyright and changelog files and document the DSD-neo
+    runtime requirement for live reception.
+
+ -- victor <victor@unirc.eu>  Tue, 08 Dec 2026 11:06:53 +0100

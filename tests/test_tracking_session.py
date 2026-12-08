@@ -6,12 +6,14 @@ import sys
 from tempfile import TemporaryDirectory
 from threading import Event
 import unittest
+from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
+from rescuetrack.capture_archive import prune_captures
 from rescuetrack.config import Config
 from rescuetrack.decoder_adapter import DsdNeoAdapter
 from rescuetrack.gpx_writer import archive
-from rescuetrack.receiver import ReceiverEvent, listen
+from rescuetrack.receiver import ReceiverEvent, import_log, listen
 from rescuetrack.session import ACTIVE_NAME, CaptureJournal, TrackingSession
 from rescuetrack.tracking import Operator
 
@@ -24,7 +26,7 @@ class TrackingSessionTests(unittest.TestCase):
 
         with TemporaryDirectory() as folder:
             root = Path(folder)
-            config = Config(root / "raw", root / "gpx")
+            config = Config(root / "raw", root / "gpx", decoder_retention_days=1)
             session = TrackingSession(root / ACTIVE_NAME)
             previous_capture = config.raw_dir / "capture-old"
             previous_capture.mkdir(parents=True)
@@ -40,8 +42,12 @@ class TrackingSessionTests(unittest.TestCase):
                 " Short Data Text (declared UTF-16LE; decoded UTF-16LE): Posizione 45.12, 7.33\n",
                 encoding="ascii",
             )
+            diagnostic = previous_capture / "decoder.log"
+            os.utime(diagnostic, (1, 1))
             recovered = []
-            with session.connect() as database:
+            with session.connect() as database, patch(
+                "rescuetrack.receiver.import_log", wraps=import_log
+            ) as replay:
                 journal = CaptureJournal(database)
                 journal.register(positions)
                 for _ in range(2):
@@ -54,6 +60,9 @@ class TrackingSessionTests(unittest.TestCase):
                     listen(config, IdleDecoder(), stop=stop, notify=notify, journal=journal,
                            on_recovered=recovered.append)
 
+                self.assertEqual(sum(call.args[0] == positions for call in replay.call_args_list), 1)
+            self.assertFalse(diagnostic.exists())
+            self.assertTrue(positions.is_file())
             event, = session.events()
             self.assertEqual(len(recovered), 1)
             self.assertTrue(event.waypoint)
@@ -61,6 +70,26 @@ class TrackingSessionTests(unittest.TestCase):
             root = ET.parse(config.gpx_dir / "123458" / "123458.gpx")
             waypoint, = root.findall("{*}wpt")
             self.assertEqual(waypoint.findtext("{*}time"), "2026-12-02T00:00:01Z")
+
+    def test_retention_budget_removes_oldest_closed_files_first(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            config = Config(root / "raw", root / "gpx", capture_retention_mib=1)
+            closed = config.raw_dir / "capture-closed"
+            active = config.raw_dir / "capture-active"
+            (closed / "calls").mkdir(parents=True)
+            active.mkdir()
+            old_log = closed / "decoder.log"
+            newer_audio = closed / "calls" / "sample.wav"
+            active_log = active / "decoder.log"
+            for path, timestamp in ((old_log, 1), (newer_audio, 2), (active_log, 1)):
+                path.write_bytes(b"0" * (768 * 1024))
+                os.utime(path, (timestamp, timestamp))
+
+            self.assertTrue(prune_captures([closed], config))
+            self.assertFalse(old_log.exists())
+            self.assertTrue(newer_audio.is_file())
+            self.assertTrue(active_log.is_file())
 
     @unittest.skipUnless(os.name == "posix", "Verifica dei permessi POSIX")
     def test_session_files_are_private_on_creation_and_reopen(self):
@@ -282,6 +311,7 @@ with session.connect() as database:
 import os
 from pathlib import Path
 import sys
+from rescuetrack.capture_archive import prune_captures
 from rescuetrack.config import Config
 from rescuetrack.decoder_adapter import DsdNeoAdapter
 from rescuetrack.receiver import listen

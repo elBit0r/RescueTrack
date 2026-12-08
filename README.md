@@ -20,24 +20,24 @@ Il progetto è in sviluppo. La ricezione GPS da una radio Hytera DMR su canale d
 
 Linux è la piattaforma di riferimento. Serve Python 3.11 o successivo. Per generare il certificato HTTPS autofirmato serve OpenSSL. Per ricevere in diretta servono DSD-neo con supporto RTL-SDR e i permessi USB per la chiavetta.
 
-Esegui `./build_deb.sh` su un sistema con Bash, Python 3 e `dpkg-deb`. Lo script genera in `build/deb/` un pacchetto `rescuetrack` per Debian 13 AMD64 e uno per Ubuntu 26.04 AMD64. Scegli il file della tua distribuzione. Esempio per Ubuntu 26.04:
+Esegui `./build_deb.sh` su un sistema con Bash, Python 3, `dpkg-deb`, `dpkg-parsechangelog` (pacchetto `dpkg-dev`) e `gzip`. Lo script genera in `build/deb/` un pacchetto `rescuetrack` per Debian 13 AMD64 e uno per Ubuntu 26.04 AMD64. La versione di base e il manutentore provengono dalla prima voce di `packaging/debian/changelog`. Quando aggiorni la versione applicativa, aggiungi nel changelog una voce con la nuova versione e la revisione Debian. Scegli il file della tua distribuzione.
 
 ```bash
-sudo apt install ./build/deb/rescuetrack_0.2.5-3~ubuntu26.04.1_amd64.deb
+sudo apt install ./build/deb/rescuetrack_0.2.6-1~ubuntu26.04.1_amd64.deb
 ```
 
 ### Build su Raspberry Pi OS
 
-`./build_raspbian.sh [utente@host] [directory-di-output]` invia i sorgenti via SSH a una Raspberry Pi con Raspberry Pi OS 12 o 13, esegue la build sulla Pi e copia il `.deb` nella directory locale `build/deb/` se non ne indichi un’altra. L’host predefinito è `victor@172.16.10.10`. Sulla Pi servono Bash, Python 3, tar e dpkg. La build usa una directory temporanea e non richiede `sudo`. Per usare un file di configurazione SSH specifico, imposta `RESCUETRACK_SSH_CONFIG`.
+`./build_raspbian.sh utente@host [directory-di-output]` invia i sorgenti via SSH a una Raspberry Pi con Raspberry Pi OS 12 o 13, esegue la build sulla Pi e copia il `.deb` nella directory locale `build/deb/` se non ne indichi un’altra. Indica sempre la destinazione SSH. Sulla Pi servono Bash, Python 3, `tar`, `dpkg`, `dpkg-dev` e `gzip`. La build usa una directory temporanea e non richiede `sudo`. Per usare un file di configurazione SSH specifico, imposta `RESCUETRACK_SSH_CONFIG`.
 
-La build per Raspberry Pi usa l’architettura della macchina remota (`arm64` o `armhf`). DSD-neo va installato separatamente per l’architettura della Pi. Da una copia dei sorgenti già sulla Pi puoi eseguire `./build_deb.sh --raspbian`.
+La build per Raspberry Pi usa l’architettura della macchina remota (`arm64` o `armhf`). Su ARM64 il setup può scaricare DSD-neo. Su ARMHF serve un eseguibile locale compatibile. Da una copia dei sorgenti già sulla Pi puoi eseguire `./build_deb.sh --raspbian`.
 
 Esempio per Raspberry Pi OS 13 ARM64:
 
 ```bash
-./build_raspbian.sh victor@172.16.10.10
-scp build/deb/rescuetrack_0.2.5-3~rpi13u1_arm64.deb victor@172.16.10.10:
-ssh -t victor@172.16.10.10 'sudo apt install ./rescuetrack_0.2.5-3~rpi13u1_arm64.deb'
+./build_raspbian.sh utente@raspberrypi.local
+scp build/deb/rescuetrack_0.2.6-1~rpi13u1_arm64.deb utente@raspberrypi.local:
+ssh -t utente@raspberrypi.local 'sudo apt install ./rescuetrack_0.2.6-1~rpi13u1_arm64.deb'
 ```
 
 ### Avvio manuale personale
@@ -47,13 +47,25 @@ rescuetrack --setup
 rescuetrack
 ```
 
-Il setup chiede indirizzo IP, porta, nome utente web e password. Per un nuovo profilo propone `recuetrack` come nome utente. I profili precedenti con una password salvata conservano il nome `admin` finché non ne scegli un altro. Premi Invio per usare i valori proposti o mantenere la password esistente. Durante la digitazione il terminale mostra un asterisco per carattere. Se la conferma differisce, il setup chiede di inserire nuovamente entrambe le password. Su loopback la password è facoltativa. Per indirizzi non locali è obbligatoria. La console è disponibile su [https://127.0.0.1:8080](https://127.0.0.1:8080) con le impostazioni predefinite. Premi `Ctrl+C` per fermare il server.
+Il setup chiede indirizzo IP, porta, nome utente web e password. Per un nuovo profilo propone `rescuetrack` come nome utente. Premi Invio per usare i valori proposti o mantenere la password esistente. Durante la digitazione il terminale mostra un asterisco per carattere. Se la conferma differisce, il setup chiede di inserire nuovamente entrambe le password. Su loopback la password è facoltativa. Per indirizzi non locali è obbligatoria. La console è disponibile su [https://127.0.0.1:8080](https://127.0.0.1:8080) con le impostazioni predefinite. Premi `Ctrl+C` per fermare il server.
 
 Il TOML personale è in `~/.config/rescuetrack/config.toml` e i dati in `~/RescueTrack/data/`. Il setup salva le impostazioni web nel file `config.web.json` accanto al TOML, con permessi `0600`. Puoi scegliere un TOML alternativo con `--config /percorso/config.toml`. I percorsi relativi nel TOML partono dalla cartella del file. `--bind`, `--port` e `--password-file` hanno precedenza per il singolo avvio.
 
-### Installare la console in Chrome
+**Migrazione del nome utente.** I profili con `recuetrack` già salvato in `config.web.json` continuano ad accedere con quel nome. Per passare a `rescuetrack`, riesegui il setup dello stesso profilo, digita il nuovo nome e premi Invio al prompt della password per conservare quella salvata. I profili con una password salvata e senza un nome utente configurato continuano a usare `admin`. Se usavi solo `--password-file` senza un nome utente o una password salvati nel profilo, aggiorna il nome utente nel browser o nel client HTTP a `rescuetrack`. Puoi anche salvare `recuetrack` esplicitamente tramite il setup.
 
-Apri RescueTrack in Chrome con un certificato HTTPS riconosciuto come attendibile. Accedi alla console, fai clic nella pagina e attendi almeno 30 secondi. Quando Chrome propone l’installazione, fai clic sull’icona **Installa** nella barra degli indirizzi. Puoi avviare RescueTrack dal menu delle applicazioni del sistema e usarlo in una finestra dedicata. Per usare la console installata, il server RescueTrack deve essere in esecuzione e raggiungibile.
+La password salvata in `config.web.json` è protetta con PBKDF2-HMAC-SHA256, 600.000 iterazioni e un sale casuale. Al primo avvio della console o al salvataggio dal setup, RescueTrack converte le password in chiaro dei profili precedenti conservando le credenziali esistenti. `--password-file` continua a leggere la password dal file indicato per il singolo avvio.
+
+Dopo cinque tentativi falliti dallo stesso IP, la console impone una pausa di un secondo. Ogni ulteriore fallimento raddoppia la pausa fino a 60 secondi. Durante la pausa risponde con HTTP 429 e indica l’attesa in `Retry-After`. Un accesso riuscito o cinque minuti senza nuovi fallimenti azzerano il conteggio. Il limite usa l’IP della connessione HTTPS, quindi i client che arrivano dallo stesso IP condividono il conteggio.
+
+Il server scrive su stderr l’indirizzo di avvio e i messaggi operativi a partire dal livello `INFO`. Quando riceve credenziali web non valide, registra un `WARNING` con l’IP del client. Con `rescuetrack.service` questi messaggi sono consultabili con `journalctl -u rescuetrack.service`.
+
+### Installare la console in Chrome, Chromium o Brave
+
+Apri RescueTrack in una finestra normale del browser e accedi alla console. Se compare l’icona **Installa** nella barra degli indirizzi, fai clic su di essa. Puoi anche aprire il menu del browser e cercare **Installa RescueTrack** o **Installa pagina come app** nella sezione **Salva e condividi**. Le etichette possono variare con la versione del browser.
+
+Se apri la console tramite un IP di rete o un nome DNS e il browser mostra un avviso sul certificato, usa un [certificato HTTPS](#certificato-https) attendibile sul computer da cui ti colleghi e valido per l’indirizzo che digiti. Superare l’avviso può consentire l’accesso alla console, ma Chromium può ancora bloccare l’installazione. Se usi il browser sul computer che esegue RescueTrack, puoi aprire la console all’indirizzo locale configurato, per impostazione predefinita `https://127.0.0.1:8080`.
+
+Puoi avviare RescueTrack dal menu delle applicazioni del sistema e usarlo in una finestra dedicata. Il server RescueTrack deve essere in esecuzione e raggiungibile.
 
 ### Certificato HTTPS
 
@@ -72,6 +84,8 @@ web_hostname = "rescuetrack.example.org"
 Indica la catena PEM con il certificato del server per primo e una chiave PEM senza passphrase. I percorsi relativi partono dalla cartella del TOML. L’account che avvia RescueTrack deve poter leggere entrambi i file. Per il servizio di sistema, modifica `/var/lib/rescuetrack/config.toml` e verifica l’accesso per `_rescuetrack`. Riavvia RescueTrack dopo una modifica o un rinnovo.
 
 ### Installazione di DSD-neo da terminale
+
+DSD-neo con supporto RTL-SDR è un requisito per la ricezione in diretta. Il pacchetto `.deb` installa RescueTrack e le sue dipendenze di sistema. Configura il decoder esterno durante il setup prima di avviare l’ascolto.
 
 Durante `rescuetrack --setup`, scegli **i** per scaricare e installare l’AppImage ufficiale di DSD-neo 2.13.0 su Linux x86-64 o ARM64. Serve Internet per il download iniziale. Il setup verifica il checksum SHA-256 prima di installare il file nella cartella dati del profilo, sotto `data/decoder/`.
 
@@ -99,6 +113,8 @@ Il servizio usa l’account dedicato `_rescuetrack`. Al primo avvio genera il TO
 
 Alla prima installazione il pacchetto indica di eseguire `sudo rescuetrack --setup`. APT installa `librtlsdr0` con le regole udev, e il pacchetto aggiunge l’account `_rescuetrack` al gruppo `plugdev`. Su Ubuntu `librtlsdr0` è nel repository Universe. Se la chiavetta era già collegata, scollegala e ricollegala per applicare le regole. Se il servizio era già attivo durante l’aggiornamento, riavvialo con `sudo systemctl restart rescuetrack.service` quando puoi interrompere l’ascolto.
 
+Il watchdog di systemd riavvia il servizio se il ciclo del server web smette di inviare notifiche per 30 secondi. Il server continua a inviarle durante il recupero del decoder. Per monitorare anche lo stato del ricevitore, interroga `GET /healthz` via HTTPS con le credenziali della console, se configurate. La risposta JSON contiene `ok` e `receiver`. Restituisce HTTP 200 quando il ricevitore è in ascolto (`active`) o a riposo (`stopped`) e HTTP 503 durante avvio, recupero, arresto in corso o errore.
+
 Se aggiorni da `rescuetrack-nox11`, APT rimuove il vecchio pacchetto. Il nuovo servizio usa gli stessi file in `/var/lib/rescuetrack/`. Riesegui `sudo rescuetrack --setup` per scegliere l’avvio e applica alla nuova unità eventuali override locali della precedente. Se aggiorni dalla vecchia console desktop, il profilo personale continua a leggere i file condivisi già presenti. Per le anagrafiche conservate solo nelle vecchie preferenze usa i CSV esportati da quella versione.
 
 ### Avvio dal sorgente
@@ -116,7 +132,7 @@ Per l’accesso remoto puoi mantenere il bind su loopback e usare un tunnel SSH.
 La console web mostra le tracce e i waypoint della sessione attiva e gli ultimi 500 rapporti ricevuti nella sessione web. Seleziona un canale oppure scegli **Frequenza manuale** per impostarla in Hz. Il pulsante nella barra mostra **START** a ricevitore fermo e **STOP** durante l’ascolto. Per scegliere la frequenza iniziale, apri **Menu → Gestione canali**, scegli un’opzione in **Canale all’avvio** e premi **Salva**. **Frequenza da configurazione** usa `frequency_hz` del TOML. Per iniziare l’acquisizione a ogni avvio del server, spunta **Metti in ascolto il ricevitore all’avvio del server** e premi **Salva**. L’opzione è disattivata per impostazione predefinita e si applica al prossimo avvio del server. Servono un canale selezionato o una frequenza nel TOML, DSD-neo e una chiavetta RTL-SDR disponibile sul computer che esegue il server. Se l’avvio dell’ascolto fallisce, la console resta accessibile e mostra l’errore.
 
 - **Aspetto.** Da **Menu → Aspetto** puoi scegliere il tema scuro o chiaro. Il browser ricorda la scelta.
-- **About.** Da **Menu → About** trovi il nome e il contatto email dell’autore.
+- **About.** Da **Menu → About** trovi la versione di RescueTrack, la licenza GPL-3.0-only, il nome, l’email e il sito web dell’autore.
 - **Registro accessi.** L’icona accanto all’orologio mostra quanti profili browser stanno aggiornando la console. Più schede dello stesso profilo contano come un client. Dopo 60 secondi senza aggiornamenti il client esce dal conteggio. Apri l’icona per vedere gli IP dei client online e consultare lo storico con data, ora, utente e IP rilevato dal server. Gli accessi con credenziali condivise riportano il nome configurato. Su loopback senza password compare **Accesso locale**. Lo storico è salvato in `web-access.sqlite3` nella cartella dati e resta disponibile dopo il riavvio.
 - **Suggerimenti al passaggio del mouse.** Sulla mappa, passa sopra CCR, Ricevitore, una radio o un waypoint GPX per identificarli. Nel log, i suggerimenti spiegano le misure da CCR e l’azione sugli SMS da leggere. Sono disponibili anche sui menu **⋯**, sul comando di esportazione della sessione e su **Scarica mappa offline** quando il download è disabilitato.
 - **Pannelli.** Trascina il separatore verticale tra l’elenco radio e la mappa per cambiare la larghezza dell’elenco. Trascina il separatore orizzontale sopra il log per ripartire l’altezza tra mappa e log. Seleziona un separatore con `Tab` e spostalo con le frecce. Il browser ricorda le proporzioni. Nelle finestre strette i pannelli si impilano e il separatore orizzontale resta disponibile.
@@ -127,13 +143,19 @@ La console web mostra le tracce e i waypoint della sessione attiva e gli ultimi 
 
 ### Configurazione e ascolto
 
+Dopo **START** o l’avvio automatico dell’ascolto, RescueTrack rilancia DSD-neo se termina o se non rileva un `Sync` entro il tempo configurato. La console indica il motivo e il ritardo del prossimo tentativo. L’attesa parte da 1 secondo, raddoppia fino a 60 secondi e torna a 1 secondo dopo almeno 10 minuti continuativi in ascolto. **STOP** annulla anche un tentativo in attesa.
+
+Nel TOML, `sync_timeout_minutes` imposta la soglia di silenzio. Il valore predefinito è 5 minuti a partire dall’apertura della RTL-SDR o dall’ultimo `Sync` valido. Anche un canale senza traffico può superare la soglia. Imposta un intervallo più lungo o usa `0` per disabilitare il controllo del silenzio. Il recupero dopo l’uscita del decoder resta attivo.
+
 Se il ricevitore è fermo, una fascia ambra sotto i comandi mostra **Ricevitore non in ascolto**. La fascia segnala anche l’avvio e l’arresto in corso. Quando il ricevitore è pronto, nella barra compare **In ascolto** in verde. Gli errori del ricevitore appaiono in rosso con il dettaglio disponibile. Se la console perde il collegamento al server, mostra **Stato del ricevitore non disponibile**.
 
 Installa o seleziona il decoder con `--setup`. A ricevitore fermo apri **Menu → Impostazioni ricevitore** per scegliere l’indice RTL-SDR, il guadagno e le correzioni PPM. Il guadagno a 0 passa alla modalità automatica. **Elenca ricevitori RTL-SDR** esegue la diagnostica di DSD-neo sul server. **Salva** applica i valori dal prossimo **START** e li conserva in `data/receiver.json`. Il TOML fornisce i valori iniziali prima del primo salvataggio. [Esempio TOML](config.example.toml)
 
 Collega la chiavetta, libera il ricevitore da altri programmi come SDRTrunk e aggiungi la frequenza in **Menu → Gestione canali**. Seleziona il canale e premi **START**. Quando la radio invia una posizione, cerca il suo ID in **Radio e ID catturati**. Da **Anagrafica ID** puoi associare all’ID un nome, un colore e un’icona. Premi **STOP** per terminare l’acquisizione e salvare le ultime posizioni ricevute.
 
-Ogni acquisizione conserva `positions.tsv` e `decoder.log` in una sottocartella di `data/raw/`. Al riavvio dell’ascolto, RescueTrack rilegge i log precedenti per recuperare i punti mancanti.
+Ogni acquisizione conserva `positions.tsv` e `decoder.log` in una sottocartella di `data/raw/`. Al riavvio dell’ascolto, RescueTrack recupera le catture precedenti senza un checkpoint valido. Questo include le catture delle versioni precedenti alla prima rilettura e quelle lasciate aperte da un arresto imprevisto. Dopo il salvataggio dei dati di sessione e dei GPX, registra gli offset finali della cattura e salta i log invariati ai riavvii successivi.
+
+Nel TOML puoi impostare `decoder_retention_days` per i log diagnostici, `audio_retention_days` per i WAV e `capture_retention_mib` come tetto complessivo per i due tipi di file. Ogni opzione vale `0` per impostazione predefinita, che lascia disattivato il relativo limite. Alla fine di un tentativo di ascolto RescueTrack applica i limiti alle catture precedenti già consolidate. Elimina prima i file scaduti in base alla data di modifica e poi i più vecchi fino a rientrare nel tetto, se configurato. La cattura in corso, i TSV, i GPX e le comunicazioni restano conservati. Una cattura appena terminata diventa idonea alla pulizia dopo il recupero al successivo START. Il tetto riguarda i file idonei alla pulizia e lo spazio occupato dalla cattura in corso può crescere oltre quel valore.
 
 #### Ricezione DMR debole o intermittente
 
@@ -193,7 +215,7 @@ Una sessione raccoglie tracce, waypoint, SMS e chiamate di tutte le radio. **STO
 
 - **Registra audio** abilita i WAV delle chiamate DMR per la sessione attiva con DSD-neo 2.13.0. All’avvio del server e dopo **Nuova sessione**, la registrazione è disattivata. Se modifichi l’opzione durante l’ascolto, il decoder si riavvia sulla stessa frequenza e la ricezione si interrompe brevemente. Con il ricevitore fermo, l’opzione si applica al prossimo **START**.
 - **▶** nel log riproduce una chiamata **Voce** quando DSD-neo ha finalizzato il WAV e RescueTrack l’ha associato alla riga. La durata della registrazione è visibile accanto al pulsante, in minuti e secondi (per esempio `1:05`). Premi **Chiudi player** per interrompere la riproduzione e nascondere i controlli. Puoi riaprire il player con **▶**.
-- **Esporta sessione…** scarica uno ZIP con un GPX per radio in `gpx/`, il CSV `comunicazioni.csv` con chiamate, SMS e rapporti GPS della sessione, e i WAV finalizzati in `audio/`, numerati in ordine di inizio. Nel CSV, **Audio** indica il file nello ZIP e le coordinate sono riportate sulle righe che le contengono. Le registrazioni senza un’associazione univoca hanno una riga dedicata.
+- **Esporta sessione…** scarica uno ZIP con un GPX per radio in `gpx/`, il CSV `comunicazioni.csv` con chiamate, SMS e rapporti GPS della sessione, e i WAV finalizzati in `audio/`, numerati in ordine di inizio. Nel CSV, **Audio** indica il file nello ZIP e le coordinate sono riportate sulle righe che le contengono. Le registrazioni senza un’associazione univoca hanno una riga dedicata. Per i WAV scaduti, la chiamata associata resta nel log e nel CSV, con il campo Audio vuoto.
 - **Nuova sessione** azzera il log, l’elenco radio e le tracce attive. Se ci sono modifiche, puoi esportare lo ZIP, continuare senza esportarlo o annullare. Se il ricevitore è in ascolto, riparte sulla stessa frequenza dopo la chiusura del decoder. I dati elaborati durante la chiusura appartengono alla sessione precedente.
 
 La sessione attiva risiede sul server e viene riaperta all’avvio. La console offre l’esportazione ZIP per trasferire i dati sul PC. Su Linux la cartella della sessione e il database attivo sono riservati al proprietario. Un blocco limita l’accesso alla sessione attiva a un server alla volta.
@@ -201,7 +223,7 @@ La sessione attiva risiede sul server e viene riaperta all’avvio. La console o
 | Dati | Dove trovarli |
 | --- | --- |
 | Ultimi rapporti della console (fino a 500) | **Esporta CSV** nel pannello del log |
-| Posizioni, diagnostica e WAV originali | `data/raw/capture-*/`, con i WAV in `calls/`. I WAV restano sul server dopo l’export e il cambio di sessione. |
+| Posizioni, diagnostica e WAV originali | `data/raw/capture-*/`, con i WAV in `calls/`. I WAV restano sul server dopo l’export e il cambio di sessione, fino all’eventuale scadenza per retention. |
 | Archivio GPS per radio | `~/RescueTrack/data/<ID>/<ID>.gpx` per il profilo predefinito, `data/gpx/<ID>/<ID>.gpx` accanto a un TOML alternativo e `/var/lib/rescuetrack/data/gpx/<ID>/<ID>.gpx` per il servizio di sistema. L’impostazione `gpx_dir` ha precedenza. |
 | Copia esportabile di tracce, log e audio | **Menu → Sessione di tracciamento → Esporta sessione…** |
 

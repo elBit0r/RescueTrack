@@ -53,7 +53,7 @@ header, form, .toolbar, .receiver-status {
 header, .toolbar { padding: .35rem .6rem; border-bottom: 1px solid var(--border); }
 header { flex: none; --receiver-color: #8592a0; }
 header[data-state="active"] { --receiver-color: var(--receiver-active); }
-header:is([data-state="stopped"], [data-state="starting"], [data-state="stopping"]) {
+header:is([data-state="stopped"], [data-state="starting"], [data-state="retrying"], [data-state="stopping"]) {
     --receiver-color: var(--sms-accent);
 }
 header[data-state="error"] { --receiver-color: var(--error); }

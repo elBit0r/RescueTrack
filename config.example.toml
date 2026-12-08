@@ -6,6 +6,13 @@ gain_db = 0
 ppm = 0
 auto_ppm = true
 decoder = "dsd-neo"
+# Minuti senza Sync dopo l'apertura della RTL-SDR prima di riavviare il decoder.
+# Il valore predefinito è 5. Imposta 0 per disabilitare il controllo del silenzio.
+# sync_timeout_minutes = 5
+# Retention delle catture consolidate, disattivata per impostazione predefinita.
+# decoder_retention_days = 0
+# audio_retention_days = 0
+# capture_retention_mib = 0
 # Questi percorsi impostano esplicitamente le cartelle del profilo personale.
 raw_dir = "~/RescueTrack/data/raw"
 gpx_dir = "~/RescueTrack/data"

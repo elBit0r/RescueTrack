@@ -156,10 +156,17 @@ class WebRegressionTests(TestCase):
             self.assertEqual(audio, ["audio/00000001_20261201T201002Z.wav", "audio/00000002_20261201T201003Z.wav"])
             rows = list(DictReader(StringIO(archive.read("comunicazioni.csv").decode("utf-8-sig"))))
             self.assertEqual([row["Tipo"] for row in rows if row["Audio"]], ["Voce", "Audio"])
+        (calls / "first_GROUP_call.wav").unlink()
+        self.assertFalse(any(self.console.snapshot(None, ("",) * 4)["logAudioIds"]))
+        self.console.export_session(destination)
+        with ZipFile(destination) as archive:
+            rows = list(DictReader(StringIO(archive.read("comunicazioni.csv").decode("utf-8-sig"))))
+            self.assertEqual([row["Audio"] for row in rows if row["Tipo"] == "Voce"], [""] * 4)
+            self.assertEqual(len([name for name in archive.namelist() if name.startswith("audio/")]), 1)
         self.console.set_recording(True, state["sessionId"])
         self.console.change_session(discard=True)
         self.assertFalse(self.console.snapshot(None, ("",) * 4)["recording"])
-        self.assertTrue((calls / "first_GROUP_call.wav").is_file())
+        self.assertTrue((calls / "second_GROUP_call.wav").is_file())
         with self.assertRaises(FileNotFoundError):
             self.console.audio_path(state["logAudioIds"][3])
 

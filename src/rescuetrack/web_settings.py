@@ -18,13 +18,14 @@ from .decoder_diagnostics import ANSI_COLOR
 from .file_lock import file_lock
 from .receiver import probe_devices, probe_rtl_input, rtl_devices
 from .session import prepare_session_directory
+from .web_auth import HASH_FORMAT, hash_password
 from .web_preferences import receiver_preferences, save_preferences
 from .web_tls import tls_context
 
 
 DEFAULT_BIND = ip_address("127.0.0.1")
 DEFAULT_PORT = 8080
-DEFAULT_USERNAME = "recuetrack"
+DEFAULT_USERNAME = "rescuetrack"
 PACKAGE_COMMAND = Path("/usr/bin/rescuetrack")
 SERVICE = "rescuetrack.service"
 SERVICE_UNIT = Path("/usr/lib/systemd/system") / SERVICE
@@ -43,9 +44,10 @@ def valid_username(username):
 class WebSettings:
     bind: IPv4Address | IPv6Address = DEFAULT_BIND
     port: int = DEFAULT_PORT
-    password: str | None = field(default=None, repr=False)
+    password_hash: str | None = field(default=None, repr=False)
     decoder: str | None = None
     username: str = DEFAULT_USERNAME
+    legacy_password: bool = False
 
     @staticmethod
     def path_for(config_path):
@@ -63,15 +65,22 @@ class WebSettings:
         bind = values.get("bind", str(DEFAULT_BIND))
         port = values.get("port", DEFAULT_PORT)
         password = values.get("password")
+        password_hash = values.get("password_hash")
         decoder = values.get("decoder")
         # Older profiles with a saved password authenticated as admin.
-        username = values.get("username", "admin" if password is not None else DEFAULT_USERNAME)
+        default_username = "admin" if password is not None or password_hash is not None else DEFAULT_USERNAME
+        username = values.get("username", default_username)
         if (not isinstance(bind, str) or type(port) is not int or not 1 <= port <= 65535
                 or not valid_username(username)
-                or (password is not None and not valid_password(password))
+                or (password is not None and (not valid_password(password) or password_hash is not None))
+                or (password_hash is not None and (not isinstance(password_hash, str)
+                                                    or not HASH_FORMAT.fullmatch(password_hash)))
                 or (decoder is not None and (not isinstance(decoder, str) or not Path(decoder).is_absolute()))):
             raise ValueError(f"Configurazione web non valida in {path}.")
-        return cls(bind=ip_address(bind), port=port, password=password, decoder=decoder, username=username)
+        if password is not None:
+            password_hash = hash_password(password)
+        return cls(bind=ip_address(bind), port=port, password_hash=password_hash,
+                   decoder=decoder, username=username, legacy_password=password is not None)
 
     def save(self, config_path):
         path = self.path_for(config_path)
@@ -80,7 +89,7 @@ class WebSettings:
             temporary = Path(stream.name)
             try:
                 values = {"bind": str(self.bind), "port": self.port, "username": self.username,
-                          "password": self.password}
+                          "password_hash": self.password_hash}
                 if self.decoder is not None:
                     values["decoder"] = self.decoder
                 json.dump(values, stream)
@@ -175,7 +184,7 @@ def prompt_password(saved, *, required, username=DEFAULT_USERNAME):
                 return None
             print("Inserisci una password per un bind non locale.", file=sys.stderr)
         elif read_masked_password("Conferma password: ") == password:
-            return password
+            return hash_password(password)
         else:
             print("Le password non coincidono.", file=sys.stderr)
 
@@ -250,7 +259,7 @@ def save_settings(config_path):
     bind = prompt_bind(current.bind)
     port = prompt_port(current.port)
     username = prompt_username(current.username)
-    password = prompt_password(current.password, required=not bind.is_loopback, username=username)
+    password_hash = prompt_password(current.password_hash, required=not bind.is_loopback, username=username)
     config = Config.load(config_path) if config_path.exists() else Config.defaults(config_path)
     data = data_directory(config_path)
     decoder, reuse = prompt_decoder(current.decoder, config.decoder, data / "decoder")
@@ -262,7 +271,8 @@ def save_settings(config_path):
         receiver = receiver_preferences(receiver_path, config)
         selected = prompt_receiver(replace(config, decoder=active, **receiver))
     tls_context(config_path, config, bind)
-    path = WebSettings(bind=bind, port=port, password=password, decoder=decoder, username=username).save(config_path)
+    settings = WebSettings(bind=bind, port=port, password_hash=password_hash, decoder=decoder, username=username)
+    path = settings.save(config_path)
     if selected is not None:
         save_preferences(receiver_path, {**receiver, "rtl_device": selected})
     print(f"Impostazioni web salvate in {path}.")

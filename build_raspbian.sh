@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if (( $# > 2 )) || [[ ${1:-} == -* ]]; then
-    printf 'Uso: %s [utente@host] [directory-di-output]\n' "$0" >&2
+if (( $# < 1 || $# > 2 )) || [[ -z $1 || $1 == -* ]]; then
+    printf 'Uso: %s utente@host [directory-di-output]\n' "$0" >&2
     exit 2
 fi
 
 project_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-target=${1:-victor@172.16.10.10}
+target=$1
 output_dir=${2:-"$project_dir/build/deb"}
 mkdir -p -- "$output_dir"
 output_dir=$(cd -- "$output_dir" && pwd)

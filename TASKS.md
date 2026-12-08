@@ -27,6 +27,8 @@
 - [x] Costruire il pacchetto via SSH con `build_raspbian.sh` e provarlo su Raspberry Pi 4 con Raspberry Pi OS 13 ARM64. APT ha installato `0.1.0-5~rpi13u1`, systemd ha avviato la console con l’account `_rescuetrack` e le risorse HTTP hanno risposto su loopback. Il servizio è stato fermato a fine prova e l’avvio al boot è rimasto disabilitato.
 - [ ] Installare su VM pulite Debian 13 e Ubuntu 26.04. Verificare setup, accesso con password, avvio manuale, stop, riavvio automatico dopo reboot, passaggio da servizio a manuale e aggiornamento dal pacchetto precedente con dati esistenti.
 - [ ] Provare DSD-neo e RTL-SDR con l’account di servizio, incluse le regole udev e la chiusura dell’acquisizione allo stop del servizio.
+- [x] Verificare con decoder simulato il recupero dopo uscita e dopo assenza di Sync, il comando **STOP** durante il backoff in Chromium, le risposte di `/healthz` e l’invio di `READY=1` e `WATCHDOG=1` a un socket Unix locale.
+- [ ] Verificare il recupero dopo scollegamento della RTL-SDR e il riavvio del servizio alla scadenza del watchdog su un host systemd di prova.
 
 ### 2. Funzioni operative nel browser
 
@@ -41,7 +43,12 @@
 
 La prova nel browser ha usato un TOML temporaneo, un decoder simulato, un GPX sintetico e un provider di tasselli su loopback. Dopo il riavvio del server, la vista offline ha riutilizzato i tasselli salvati. Fuori dalla zona scaricata, il browser ha segnalato i tasselli mancanti e non ha effettuato richieste esterne. Il provider simulato non ha ricevuto richieste durante la prova in modalità locale.
 
-### 3. Prove radio
+### 3. Crescita delle catture e tempi di START
+
+- [x] Saltare le catture già consolidate e applicare limiti configurabili per età o per spazio a log diagnostici e WAV.
+- [x] Verificare con dati sintetici il recupero di GPS e waypoint dopo un arresto anomalo, la mancata rilettura delle catture consolidate e la rimozione dei file più vecchi. In Chromium, con un TOML temporaneo e un decoder simulato, sono stati verificati START, STOP, la riproduzione prima della scadenza, l’export dopo la scadenza e il successivo START.
+
+### 4. Prove radio
 
 - [x] Verificare registrazione, riproduzione ed export di chiamate DMR con una RTL-SDR reale. Il 5 dicembre 2026, con una RTL-SDR Blog V4 e DSD-neo 2.13.0 su 169,800 MHz, sono stati registrati quattro WAV dalla radio 20300, gruppo 1954, slot 1, color code 1. In Chromium ogni pulsante **Play** ha avviato il WAV della propria riga. I quattro WAV nello ZIP erano in ordine cronologico, identici agli originali e collegati alle rispettive righe del CSV. Dopo **STOP**, DSD-neo ha rilasciato la chiavetta.
 - [x] Verificata la ricezione delle posizioni GPS via ripetitore.

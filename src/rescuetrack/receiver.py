@@ -16,6 +16,7 @@ from threading import Event
 from typing import BinaryIO, Callable
 from xml.etree.ElementTree import ParseError
 
+from .capture_archive import capture_files, mark_recovered, prune_captures, recovered
 from .config import Config
 from .decoder_adapter import DecoderAdapter, DsdNeoAdapter, decoder_command
 from .decoder_diagnostics import ANSI_COLOR, DsdNeoDiagnostics
@@ -298,6 +299,15 @@ def listen(config: Config, adapter: DecoderAdapter, *,
             raise ValueError("Acquisizione già attiva per questa cartella raw") from error
         offsets = journal.offsets() if journal is not None else {}
         tracking_reconciled = False
+        consolidated = []
+        gpx_directory = str(config.gpx_dir.resolve())
+
+        def maintain_archive() -> None:
+            if prune_captures(consolidated, config) and notify:
+                notify(ReceiverEvent("retention_applied"))
+
+        if config.decoder_retention_days or config.audio_retention_days or config.capture_retention_mib:
+            stack.callback(maintain_archive)
 
         def reconcile(event: Communication) -> None:
             nonlocal tracking_reconciled
@@ -323,11 +333,22 @@ def listen(config: Config, adapter: DecoderAdapter, *,
             if stop.is_set():
                 return
             try:
+                files = capture_files(old_log)
+                local_capture = (old_log.parent.parent == raw_dir and old_log.parent.name.startswith("capture-")
+                                 and old_log.parent.resolve() == old_log.parent)
+                if local_capture and recovered(old_log, files, gpx_directory):
+                    consolidated.append(old_log.parent)
+                    continue
                 import_log(old_log, adapter, config.gpx_dir,
                            classify_locn=old_log.with_name("locn-waypoints").is_file(),
                            record=partial(recover, old_log) if old_log in offsets else None,
                            recover_sms=replay_sms if old_log in offsets else None,
                            reconcile=reconcile if old_log in offsets else None)
+                if local_capture and capture_files(old_log) == files:
+                    if old_log in offsets:
+                        journal.advance(old_log, files[old_log.name][2])
+                    mark_recovered(old_log, files, gpx_directory)
+                    consolidated.append(old_log.parent)
             except ArchiveBatchError as error:
                 if notify:
                     notify(ReceiverEvent("gpx_partial" if error.partial else "gpx_error", str(error)))
@@ -367,7 +388,7 @@ def listen(config: Config, adapter: DecoderAdapter, *,
             raise ValueError(f"Eseguibile decoder non trovato: {command[0]}") from error
         logging.info("Ascolto di %s Hz. Log del decoder in %s", config.frequency_hz, diagnostic)
         started_at = time.monotonic()
-        ready = False
+        ready_at = None
         diagnostic_reader = DsdNeoDiagnostics(diagnostics, report_limit=None, started_at=started_utc)
         pending = {}
 
@@ -412,12 +433,18 @@ def listen(config: Config, adapter: DecoderAdapter, *,
         try:
             while process.poll() is None and not stop.is_set():
                 diagnostic_reader.poll(publish_diagnostic)
-                if notify:
-                    if diagnostic_reader.ready and not ready:
-                        ready = True
-                        notify(ReceiverEvent("active", str(diagnostic)))
-                    elif not ready and time.monotonic() - started_at > 20:
+                now = time.monotonic()
+                if ready_at is None:
+                    if diagnostic_reader.ready:
+                        ready_at = now
+                        if notify:
+                            notify(ReceiverEvent("active", str(diagnostic)))
+                    elif diagnostic_reader.rtl_open_failed or now - started_at > 20:
                         raise ValueError(f"Avvio RTL-SDR non confermato. Consultare {diagnostic}")
+                elif config.sync_timeout_minutes:
+                    last_activity = max(ready_at, diagnostic_reader.last_sync_at or ready_at)
+                    if (now - last_activity) / 60 >= config.sync_timeout_minutes:
+                        raise ValueError(f"Nessun Sync da {config.sync_timeout_minutes} min. Consultare {diagnostic}")
                 drain(final=False)
                 poll_recordings()
                 stop.wait(0.25)

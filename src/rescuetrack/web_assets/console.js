@@ -26,6 +26,7 @@ const receiverStates = {
     stopped: ["Ricevitore non in ascolto", "START", "Start"],
     starting: ["Avvio in corso", "Avvio…", "Attesa"],
     active: ["In ascolto", "STOP", "Stop"],
+    retrying: ["Riavvio automatico in attesa", "STOP", "Stop"],
     stopping: ["Arresto in corso", "Arresto…", "Attesa"],
     error: ["Errore ricevitore", "RIPROVA", "Errore"],
 };
@@ -921,7 +922,7 @@ function showState(state) {
     start.hidden = Boolean(state && !idle);
     stop.hidden = !start.hidden;
     start.disabled = channel.disabled = frequency.disabled = busy || !idle || state?.checkingDevices || diagnosing;
-    stop.disabled = busy || !["starting", "active"].includes(current);
+    stop.disabled = busy || !["starting", "active", "retrying"].includes(current);
     $("#new-session").disabled = $("#export-session").disabled = busy || !state;
     const record = $("#record-audio");
     const recording = Boolean(state?.recording);
@@ -1344,7 +1345,7 @@ async function changeSession() {
     const sessionId = latestState.sessionId;
     const title = "Nuova sessione";
     const description = "L’elenco delle radio, la mappa e il log delle comunicazioni ripartiranno vuoti.";
-    const reception = ["starting", "active"].includes(latestState.state)
+    const reception = ["starting", "active", "retrying"].includes(latestState.state)
         ? " Il ricevitore riprenderà automaticamente l’ascolto sulla stessa frequenza."
         : "";
     const unsaved = latestState.unsavedSession;
@@ -1377,7 +1378,7 @@ $("#new-session").addEventListener("click", () => changeSession());
 $("#record-audio").addEventListener("click", async () => {
     if (!latestState || busy) return;
     const {recording, state, sessionId} = latestState;
-    sessionStatus.textContent = ["starting", "active"].includes(state)
+    sessionStatus.textContent = ["starting", "active", "retrying"].includes(state)
         ? "Riavvio del decoder per applicare la registrazione…" : "";
     if (await command("/api/recording", {enabled: !recording}, sessionStatus, {
         headers: {"X-Session-Id": sessionId},
@@ -1463,7 +1464,7 @@ let diagnosing = false;
 
 function updateReceiverControls() {
     const current = latestState?.state;
-    const receiving = ["starting", "active", "stopping"].includes(current);
+    const receiving = ["starting", "active", "retrying", "stopping"].includes(current);
     const available = Boolean(receiverDetails && current && !receiving
                               && !latestState.checkingDevices && !diagnosing && !busy);
     const notice = receiving ? "Ferma l’acquisizione per modificare le impostazioni o elencare i ricevitori." : "";
