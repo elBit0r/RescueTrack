@@ -22,7 +22,7 @@ fi
 (
     cd -- "$project_dir"
     tar -cf - -- build_deb.sh README.md TASKS.md config.example.toml LICENSE \
-        docs/screenshots/console.png docs/screenshots/log.png \
+        docs/screenshots/*.png \
         packaging/debian src/rescuetrack/web_assets src/rescuetrack/*.py
 ) |
     ssh "${ssh_options[@]}" -- "$target" '

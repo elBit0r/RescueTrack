@@ -52,7 +52,7 @@ install -m644 -t "$app_dir" -- "$project_dir"/src/rescuetrack/*.py
 install -m644 -t "$app_dir/web_assets" -- "$project_dir"/src/rescuetrack/web_assets/*
 install -m644 -t "$doc_dir" -- "$project_dir"/{README.md,TASKS.md,config.example.toml,LICENSE}
 install -m644 -- "$service_dir/copyright" "$doc_dir/copyright"
-install -Dm644 -t "$doc_dir/docs/screenshots" -- "$project_dir"/docs/screenshots/{console,log}.png
+install -Dm644 -t "$doc_dir/docs/screenshots" -- "$project_dir"/docs/screenshots/*.png
 install -Dm644 -- "$service_dir/rescuetrack.service" "$stage/usr/lib/systemd/system/rescuetrack.service"
 install -Dm644 -- "$service_dir/config.toml" "$stage/usr/share/rescuetrack/config.toml"
 install -m755 -t "$stage/DEBIAN" -- "$service_dir"/{postinst,prerm,postrm}
