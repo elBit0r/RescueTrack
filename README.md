@@ -2,13 +2,19 @@
 
 RescueTrack nasce per offrire un modo semplice di **seguire le radio DMR su una mappa** e **salvare un log delle comunicazioni ricevute**. La console riunisce nel browser le ultime posizioni, i percorsi delle radio e gli eventi decodificati. Puoi filtrare il log ed esportarlo in CSV, oppure esportare percorsi e waypoint in GPX.
 
-Con la versione **0.2.0**, la console web sostituisce l’applicazione desktop. Il server può funzionare su un computer senza ambiente grafico, mentre la console si apre via HTTPS dal browser. Su Chrome puoi anche installarla come app.
+Il server può funzionare su un computer senza ambiente grafico. La console si apre via HTTPS nel browser e si può installare come app in Chrome. La console web ha sostituito l’applicazione desktop a partire dalla versione 0.2.0.
 
 ![Console web di RescueTrack con elenco radio, tracce, waypoint e log delle comunicazioni](docs/screenshots/console.png)
 
-*Console web con due radio e posizioni simulate. Cartografia © OpenStreetMap contributors.*
+*Console web con due radio simulate, su una griglia cartografica dimostrativa.*
 
-Il progetto è in sviluppo. La ricezione GPS da una radio Hytera DMR su canale diretto è stata confrontata con SDRTrunk e verificata sulla mappa. La ricezione delle posizioni GPS funziona anche via ripetitore. L’invio periodico via ripetitore e i flussi della console con il decoder reale restano da verificare. [Stato delle prove](TASKS.md)
+## Stato del progetto
+
+La versione applicativa corrente è **0.2.6**. Questo README descrive lo stato dei sorgenti, che include le viste per smartphone e l’accesso multiutente con ruoli amministratore e utente. Il pacchetto in preparazione usa la revisione **0.2.6-2**.
+
+- **Verificato con apparati reali.** Ricezione GPS su canale diretto da una radio Hytera DMR, con confronto dei risultati in SDRTrunk, e ricezione di posizioni GPS via ripetitore. Con una RTL-SDR Blog V4 e DSD-neo 2.13.0 sono stati verificati registrazione, riproduzione ed esportazione di quattro chiamate DMR.
+- **Verificato in ambiente di prova.** Le prove documentate con dati sintetici o decoder simulato coprono il riuso della cartografia offline, il recupero del ricevitore e la scadenza dei WAV. Le schermate di questo README sono state acquisite in Chromium con un profilo temporaneo e dati sintetici.
+- **Da verificare.** Invio periodico del GPS via ripetitore, flussi operativi rimanenti con decoder reale, comportamento dopo lo scollegamento della RTL-SDR e prove di installazione, aggiornamento e servizio su VM pulite Debian 13 e Ubuntu 26.04. [Stato delle prove e attività aperte](TASKS.md)
 
 ## Come funziona
 
@@ -23,7 +29,7 @@ Linux è la piattaforma di riferimento. Serve Python 3.11 o successivo. Per gene
 Esegui `./build_deb.sh` su un sistema con Bash, Python 3, `dpkg-deb`, `dpkg-parsechangelog` (pacchetto `dpkg-dev`) e `gzip`. Lo script genera in `build/deb/` un pacchetto `rescuetrack` per Debian 13 AMD64 e uno per Ubuntu 26.04 AMD64. La versione di base e il manutentore provengono dalla prima voce di `packaging/debian/changelog`. Quando aggiorni la versione applicativa, aggiungi nel changelog una voce con la nuova versione e la revisione Debian. Scegli il file della tua distribuzione.
 
 ```bash
-sudo apt install ./build/deb/rescuetrack_0.2.6-1~ubuntu26.04.1_amd64.deb
+sudo apt install ./build/deb/rescuetrack_0.2.6-2~ubuntu26.04.1_amd64.deb
 ```
 
 ### Build su Raspberry Pi OS
@@ -36,8 +42,8 @@ Esempio per Raspberry Pi OS 13 ARM64:
 
 ```bash
 ./build_raspbian.sh utente@raspberrypi.local
-scp build/deb/rescuetrack_0.2.6-1~rpi13u1_arm64.deb utente@raspberrypi.local:
-ssh -t utente@raspberrypi.local 'sudo apt install ./rescuetrack_0.2.6-1~rpi13u1_arm64.deb'
+scp build/deb/rescuetrack_0.2.6-2~rpi13u1_arm64.deb utente@raspberrypi.local:
+ssh -t utente@raspberrypi.local 'sudo apt install ./rescuetrack_0.2.6-2~rpi13u1_arm64.deb'
 ```
 
 ### Avvio manuale personale
@@ -47,13 +53,17 @@ rescuetrack --setup
 rescuetrack
 ```
 
-Il setup chiede indirizzo IP, porta, nome utente web e password. Per un nuovo profilo propone `rescuetrack` come nome utente. Premi Invio per usare i valori proposti o mantenere la password esistente. Durante la digitazione il terminale mostra un asterisco per carattere. Se la conferma differisce, il setup chiede di inserire nuovamente entrambe le password. Su loopback la password è facoltativa. Per indirizzi non locali è obbligatoria. La console è disponibile su [https://127.0.0.1:8080](https://127.0.0.1:8080) con le impostazioni predefinite. Premi `Ctrl+C` per fermare il server.
+Il setup chiede indirizzo IP e porta. Per un nuovo profilo crea l’account amministratore `admin` e chiede una password obbligatoria anche su loopback. Durante la digitazione il terminale mostra un asterisco per carattere e chiede di confermare la password. La console è disponibile su [https://127.0.0.1:8080](https://127.0.0.1:8080) con le impostazioni predefinite. Premi `Ctrl+C` per fermare il server.
 
-Il TOML personale è in `~/.config/rescuetrack/config.toml` e i dati in `~/RescueTrack/data/`. Il setup salva le impostazioni web nel file `config.web.json` accanto al TOML, con permessi `0600`. Puoi scegliere un TOML alternativo con `--config /percorso/config.toml`. I percorsi relativi nel TOML partono dalla cartella del file. `--bind`, `--port` e `--password-file` hanno precedenza per il singolo avvio.
+Il TOML personale è in `~/.config/rescuetrack/config.toml` e i dati in `~/RescueTrack/data/`. Il setup salva le impostazioni web in `config.web.json` e gli account in `config.users.sqlite3`, accanto al TOML e con permessi `0600`. L’archivio conserva solo gli hash delle password, protetti con PBKDF2-HMAC-SHA256, 600.000 iterazioni e un sale casuale. Puoi scegliere un TOML alternativo con `--config /percorso/config.toml`. I percorsi relativi nel TOML partono dalla cartella del file. `--bind` e `--port` hanno precedenza per il singolo avvio.
 
-**Migrazione del nome utente.** I profili con `recuetrack` già salvato in `config.web.json` continuano ad accedere con quel nome. Per passare a `rescuetrack`, riesegui il setup dello stesso profilo, digita il nuovo nome e premi Invio al prompt della password per conservare quella salvata. I profili con una password salvata e senza un nome utente configurato continuano a usare `admin`. Se usavi solo `--password-file` senza un nome utente o una password salvati nel profilo, aggiorna il nome utente nel browser o nel client HTTP a `rescuetrack`. Puoi anche salvare `recuetrack` esplicitamente tramite il setup.
+Al primo avvio ordinario o al setup di un profilo precedente, RescueTrack importa le credenziali salvate come account amministratore e le rimuove da `config.web.json`. Il nome rimane quello già configurato, incluso `recuetrack` dove presente. I profili senza credenziali salvate possono aprire la console su loopback con i permessi di un utente normale fino al setup. `--password-file` resta disponibile per gli avvii di profili privi di archivio utenti. Per passare alla gestione multiutente, esegui il setup.
 
-La password salvata in `config.web.json` è protetta con PBKDF2-HMAC-SHA256, 600.000 iterazioni e un sale casuale. Al primo avvio della console o al salvataggio dal setup, RescueTrack converte le password in chiaro dei profili precedenti conservando le credenziali esistenti. `--password-file` continua a leggere la password dal file indicato per il singolo avvio.
+### Gestione utenti
+
+Da **Menu → Gestione utenti**, un amministratore può consultare gli account, crearli, modificare il ruolo, reimpostare la password o eliminarli. RescueTrack protegge l’ultimo amministratore dall’eliminazione e dal declassamento. Le modifiche valgono senza riavvio e, dalla richiesta successiva, le credenziali di un account eliminato o con password reimpostata sono rifiutate.
+
+Entrambi i ruoli possono scegliere una frequenza di ascolto manuale o un canale esistente e avviare o fermare il ricevitore condiviso. Solo gli amministratori possono modificare i canali salvati, il canale di avvio e l’anagrafica ID, oltre a gestire gli account.
 
 Dopo cinque tentativi falliti dallo stesso IP, la console impone una pausa di un secondo. Ogni ulteriore fallimento raddoppia la pausa fino a 60 secondi. Durante la pausa risponde con HTTP 429 e indica l’attesa in `Retry-After`. Un accesso riuscito o cinque minuti senza nuovi fallimenti azzerano il conteggio. Il limite usa l’IP della connessione HTTPS, quindi i client che arrivano dallo stesso IP condividono il conteggio.
 
@@ -109,7 +119,7 @@ Al termine del setup, scegli `a` per avviare subito `rescuetrack.service` e abil
 sudo -u _rescuetrack rescuetrack --config /var/lib/rescuetrack/config.toml
 ```
 
-Il servizio usa l’account dedicato `_rescuetrack`. Al primo avvio genera il TOML in `/var/lib/rescuetrack/` se manca. Sessioni, GPX, mappe offline e cataloghi del servizio sono in `/var/lib/rescuetrack/data/`. Per cambiarne bind, porta o password riesegui il setup di sistema. Per leggere stato e log usa `systemctl status rescuetrack.service` e `journalctl -u rescuetrack.service`.
+Il servizio usa l’account dedicato `_rescuetrack`. Al primo avvio genera il TOML in `/var/lib/rescuetrack/` se manca. Sessioni, GPX, mappe offline e cataloghi del servizio sono in `/var/lib/rescuetrack/data/`. Per cambiarne bind o porta riesegui il setup di sistema. Per reimpostare una password dal terminale usa `sudo -u _rescuetrack rescuetrack --config /var/lib/rescuetrack/config.toml users passwd NOME`. Per leggere stato e log usa `systemctl status rescuetrack.service` e `journalctl -u rescuetrack.service`.
 
 Alla prima installazione il pacchetto indica di eseguire `sudo rescuetrack --setup`. APT installa `librtlsdr0` con le regole udev, e il pacchetto aggiunge l’account `_rescuetrack` al gruppo `plugdev`. Su Ubuntu `librtlsdr0` è nel repository Universe. Se la chiavetta era già collegata, scollegala e ricollegala per applicare le regole. Se il servizio era già attivo durante l’aggiornamento, riavvialo con `sudo systemctl restart rescuetrack.service` quando puoi interrompere l’ascolto.
 
@@ -125,17 +135,19 @@ python3 -m venv .venv
 .venv/bin/python main.py
 ```
 
-Per l’accesso remoto puoi mantenere il bind su loopback e usare un tunnel SSH. La console usa l’autenticazione Basic su HTTPS.
+Per l’accesso remoto puoi mantenere il bind su loopback e usare un tunnel SSH. La console usa una pagina di accesso su HTTPS. I client da terminale possono usare HTTP Basic per chiamare le API.
 
 ## Console web
+
+La barra della console mostra il nome utente collegato. Premi **Esci** per terminare la sessione del browser e tornare alla schermata **Accedi**, dove puoi inserire un altro account. Le schede dello stesso profilo browser condividono la sessione. Quando cambi account, le schede aperte si ricaricano al successivo aggiornamento e le modifiche in bozza vanno reinserite. La sessione termina anche dopo 12 ore, al riavvio del server o quando l’account viene eliminato o la password viene reimpostata.
 
 La console web mostra le tracce e i waypoint della sessione attiva e gli ultimi 500 rapporti ricevuti nella sessione web. Seleziona un canale oppure scegli **Frequenza manuale** per impostarla in Hz. Il pulsante nella barra mostra **START** a ricevitore fermo e **STOP** durante l’ascolto. Per scegliere la frequenza iniziale, apri **Menu → Gestione canali**, scegli un’opzione in **Canale all’avvio** e premi **Salva**. **Frequenza da configurazione** usa `frequency_hz` del TOML. Per iniziare l’acquisizione a ogni avvio del server, spunta **Metti in ascolto il ricevitore all’avvio del server** e premi **Salva**. L’opzione è disattivata per impostazione predefinita e si applica al prossimo avvio del server. Servono un canale selezionato o una frequenza nel TOML, DSD-neo e una chiavetta RTL-SDR disponibile sul computer che esegue il server. Se l’avvio dell’ascolto fallisce, la console resta accessibile e mostra l’errore.
 
 - **Aspetto.** Da **Menu → Aspetto** puoi scegliere il tema scuro o chiaro. Il browser ricorda la scelta.
 - **About.** Da **Menu → About** trovi la versione di RescueTrack, la licenza GPL-3.0-only, il nome, l’email e il sito web dell’autore.
-- **Registro accessi.** L’icona accanto all’orologio mostra quanti profili browser stanno aggiornando la console. Più schede dello stesso profilo contano come un client. Dopo 60 secondi senza aggiornamenti il client esce dal conteggio. Apri l’icona per vedere gli IP dei client online e consultare lo storico con data, ora, utente e IP rilevato dal server. Gli accessi con credenziali condivise riportano il nome configurato. Su loopback senza password compare **Accesso locale**. Lo storico è salvato in `web-access.sqlite3` nella cartella dati e resta disponibile dopo il riavvio.
+- **Registro accessi.** L’icona accanto all’orologio mostra quanti profili browser stanno aggiornando la console. Più schede dello stesso profilo contano come un client. Con **Esci** il client esce subito dal conteggio, altrimenti scompare dopo 60 secondi senza aggiornamenti. Apri l’icona per vedere gli IP dei client online e consultare lo storico con data, ora, utente e IP rilevato dal server. Gli accessi autenticati riportano il nome dell’account. Su loopback senza password compare **Accesso locale**. Lo storico è salvato in `web-access.sqlite3` nella cartella dati e resta disponibile dopo il riavvio.
 - **Suggerimenti al passaggio del mouse.** Sulla mappa, passa sopra CCR, Ricevitore, una radio o un waypoint GPX per identificarli. Nel log, i suggerimenti spiegano le misure da CCR e l’azione sugli SMS da leggere. Sono disponibili anche sui menu **⋯**, sul comando di esportazione della sessione e su **Scarica mappa offline** quando il download è disabilitato.
-- **Pannelli.** Trascina il separatore verticale tra l’elenco radio e la mappa per cambiare la larghezza dell’elenco. Trascina il separatore orizzontale sopra il log per ripartire l’altezza tra mappa e log. Seleziona un separatore con `Tab` e spostalo con le frecce. Il browser ricorda le proporzioni. Nelle finestre strette i pannelli si impilano e il separatore orizzontale resta disponibile.
+- **Pannelli.** Trascina il separatore verticale tra l’elenco radio e la mappa per cambiare la larghezza dell’elenco. Trascina il separatore orizzontale sopra il log per ripartire l’altezza tra mappa e log. Seleziona un separatore con `Tab` e spostalo con le frecce. Il browser ricorda le proporzioni. Su smartphone apri lo stesso indirizzo HTTPS e usa la barra in basso per passare tra **Mappa**, **Radio** e **Log**. La mappa si apre per prima. Usa **Inquadra tutte** per vedere le radio visibili, **Copia coordinate** e un tocco sulla mappa per scegliere un punto, oppure **Cartografia** per aprire i comandi delle mappe offline. In **Radio**, espandi una voce e tocca **Mostra sulla mappa** per aprire il marker. In **Log**, tocca una scheda per leggere testo e coordinate o riprodurre l’audio quando disponibile. **Filtri** apre i campi di ricerca. Tocca **Ricevitore** per mostrare canale e comandi. Su smartphone **STOP** chiede conferma.
 - **Canali e anagrafica.** Da **Menu** apri **Gestione canali** o **Anagrafica ID** per importare ed esportare CSV. L’anteprima del CSV indica quali voci saranno aggiunte, aggiornate o rimosse. Premi **Salva** per applicarle. L’esportazione include le modifiche visibili nell’editor, anche quelle ancora da salvare. Il server salva i cataloghi in `catalog.json` nella cartella dati del TOML selezionato.
 - **Log ed esportazioni.** Filtra per ID mittente, operatore, tipo o testo. Le righe **Voce** e **SMS** mostrano l’ora di ricezione, l’ID di chi ha trasmesso e il **Destinatario** quando decodificato, per esempio `Gruppo 91` o `Radio 2135`. **Cerca** trova anche i destinatari. Usa **Colonne** per scegliere i campi della tabella. La selezione si applica subito e il browser la ricorda. **Ripristina predefinite** recupera la selezione iniziale. Per impostazione predefinita, ora GPS, velocità, direzione, quota, livello dBFS, SNR, RSSI e slot sono nascosti. **Distanza da CCR** mostra la distanza in linea d’aria in chilometri. **Azimut da CCR** mostra la direzione iniziale dal CCR verso le coordinate del rapporto, in gradi in senso orario dal nord geografico. I valori sono disponibili dopo aver impostato la posizione di CCR, per i rapporti con coordinate. **Esporta CSV** scarica le righe filtrate. Per scaricare traccia e waypoint di una radio, fai clic destro sul suo nome o premi **⋯**, poi scegli **Scarica GPX**. Da quel menu, **Modifica anagrafica ID…** apre la voce della radio e precompila l’ID se manca in anagrafica.
 - **Sessioni.** Apri **Menu → Sessione di tracciamento** per creare o esportare una sessione. Puoi cambiare sessione durante l’ascolto.
@@ -199,6 +211,10 @@ Le righe degli SMS sono evidenziate in ambra. Una busta accanto all’ID della r
 
 ![Log della console web con filtri, scelta delle colonne, esportazione CSV ed eventi GPS simulati](docs/screenshots/log.png)
 
+Su smartphone, il log mostra una scheda per comunicazione. La barra inferiore permette di passare tra **Mappa**, **Radio** e **Log**.
+
+![Log su smartphone con schede per i rapporti GPS, le chiamate e gli SMS simulati](docs/screenshots/mobile-log.png)
+
 La tabella delle comunicazioni mostra anche i rapporti senza coordinate utilizzabili. **Esporta CSV** salva le righe filtrate in UTF-8 con la virgola come separatore. Il file include tutti i campi del log del server, anche quelli nascosti nella tabella. **Distanza da CCR** e **Azimut da CCR** sono calcolati nel browser e visibili solo nella tabella.
 
 **Menu → Log del decoder** mostra gli ultimi 64 KiB dell’acquisizione in corso o dell’ultima disponibile. La vista si aggiorna mentre è aperta. I log diagnostici completi si trovano nei file `decoder.log` sul server.
@@ -229,8 +245,12 @@ La sessione attiva risiede sul server e viene riaperta all’avvio. La console o
 
 ## Comandi da terminale
 
-Usa i sottocomandi di `rescuetrack` per diagnosticare il ricevitore o automatizzare la conversione di file già registrati. L’ascolto live, la gestione delle sessioni e la configurazione operativa si svolgono nella console.
+Usa i sottocomandi di `rescuetrack` per gestire gli account, diagnosticare il ricevitore o automatizzare la conversione di file già registrati. L’ascolto live, la gestione delle sessioni e la configurazione operativa si svolgono nella console.
 
+- `rescuetrack users list` elenca nomi e ruoli del profilo.
+- `rescuetrack users add NOME --role user` crea un utente normale. Usa `--role admin` per creare un amministratore.
+- `rescuetrack users role NOME --role admin` cambia il ruolo di un account.
+- `rescuetrack users passwd NOME` reimposta una password e `rescuetrack users delete NOME` elimina un account. Creazione e reset chiedono la password nel terminale con input mascherato.
 - `rescuetrack devices` elenca le chiavette RTL-SDR tramite il decoder scelto nel setup o indicato nel TOML. Se il decoder richiede una prova di apertura per elencarle, il comando usa le impostazioni del ricevitore salvate nel profilo. Ferma l’ascolto prima di eseguirlo.
 - `rescuetrack import-log positions.tsv` importa nell’archivio GPX un log prodotto da DSD-neo con `-L`. Usa `--output CARTELLA` per scrivere altrove e `--timezone Europe/Rome` per un log registrato in ora locale. Il fuso predefinito è UTC. Le ore ambigue o inesistenti durante il cambio dell’ora vengono scartate.
 - `rescuetrack --help` mostra la sintassi. `rescuetrack --version` mostra la versione installata.

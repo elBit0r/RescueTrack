@@ -10,9 +10,9 @@
 ## Requisiti della distribuzione web
 
 - Un pacchetto `rescuetrack` per ciascuna distribuzione obiettivo, Debian 13 e Ubuntu 26.04. L’installazione funziona su un host senza display.
-- `rescuetrack --setup` guida la configurazione di bind IPv4/IPv6, porta e password. Protegge l’input della password e la richiede per il bind non locale.
+- `rescuetrack --setup` configura bind IPv4/IPv6, porta e il primo amministratore del profilo. La password è obbligatoria per il nuovo account e viene digitata con input mascherato.
 - `rescuetrack` avvia il server in primo piano. `sudo rescuetrack --setup` permette di avviare il servizio con account dedicato e abilitarlo al boot, oppure mantenerlo in modalità manuale.
-- Cataloghi CSV, sessioni, acquisizione, log delle comunicazioni, esportazioni GPX e cartografia sono accessibili dalla console web. Restano disponibili i sottocomandi `devices` e `import-log`.
+- Cataloghi CSV, sessioni, acquisizione, log delle comunicazioni, esportazioni GPX e cartografia sono accessibili dalla console web. La CLI include i sottocomandi `devices`, `import-log` e `users`.
 - La console usa HTTPS. Il setup genera un certificato autofirmato quando il TOML non indica una coppia di file PEM.
 - Il setup installa DSD-neo da terminale o seleziona un decoder locale per lo stesso account che esegue il server.
 
@@ -33,6 +33,7 @@
 ### 2. Funzioni operative nel browser
 
 - [x] Gestire ricezione, frequenza, canali e anagrafica CSV, sessioni, marker e waypoint, filtri ed esportazioni CSV e GPX.
+- [x] Gestire gli account da console e CLI, riservare canali salvati e anagrafica ID agli amministratori e consentire il cambio della frequenza di ascolto a entrambi i ruoli.
 - [x] Aggiungere le impostazioni del ricevitore, la diagnostica e il log del decoder nel browser.
 - [x] Aggiungere caricamento dello storico GPX come livello mappa e gestione dei provider cartografici nel browser.
 - [x] Rendere visibili ora e anzianità dell’ultima posizione anche nell’elenco radio.

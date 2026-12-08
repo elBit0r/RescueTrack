@@ -8,6 +8,22 @@ from rescuetrack.web_access import WebAccess
 
 
 class WebAccessTests(TestCase):
+    def test_logout_removes_only_that_session_and_late_poll_cannot_restore_it(self):
+        with TemporaryDirectory() as directory:
+            sessions = {"first", "second"}
+            access = WebAccess(Path(directory) / "web-access.sqlite3", session_active=sessions.__contains__)
+            first, second = uuid4(), uuid4()
+            access.presence(first, "::1", False, "prima", session="first")
+            access.presence(second, "::1", False, "seconda", session="second")
+
+            sessions.remove("first")
+            access.end_session("first")
+            state = access.presence(first, "::1", True, "prima", session="first")
+
+            self.assertEqual(state["onlineCount"], 1)
+            self.assertEqual([entry["username"] for entry in state["onlineClients"]], ["seconda"])
+            self.assertEqual(len(access.history(100)["entries"]), 2)
+
     def test_presence_expires_and_history_survives_restart(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "web-access.sqlite3"

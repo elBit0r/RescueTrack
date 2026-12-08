@@ -30,6 +30,19 @@ def main() -> int:
     parser.add_argument("--password-file", type=Path, help="File con la password dell’utente web")
     commands = parser.add_subparsers(dest="action", metavar="[COMANDO]")
     commands.add_parser("devices", help="Elenca le chiavette tramite DSD-neo")
+    users = commands.add_parser("users", help="Gestisce gli account web del profilo")
+    user_commands = users.add_subparsers(dest="user_action", required=True)
+    user_commands.add_parser("list", help="Elenca utenti e ruoli")
+    for action, help_text in (
+        ("add", "Crea un account"),
+        ("delete", "Elimina un account"),
+        ("passwd", "Cambia la password"),
+        ("role", "Cambia il ruolo"),
+    ):
+        operation = user_commands.add_parser(action, help=help_text)
+        operation.add_argument("username")
+        if action in ("add", "role"):
+            operation.add_argument("--role", choices=("admin", "user"), required=True)
     conversion = commands.add_parser("import-log", help="Importa un log DSD-neo -L")
     conversion.add_argument("log", type=Path)
     conversion.add_argument("--timezone", default="UTC", help="Fuso IANA del log, es. Europe/Rome")
@@ -48,7 +61,7 @@ def main() -> int:
             return setup(path, explicit_config=args.config is not None)
         except (EOFError, KeyboardInterrupt):
             parser.exit(130, "\nConfigurazione web annullata.\n")
-        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        except (OSError, SQLiteError, ValueError, subprocess.CalledProcessError) as error:
             parser.exit(1, f"RescueTrack Web: {error}\n")
     if args.port is not None and not 1 <= args.port <= 65535:
         parser.error("--port deve essere compreso tra 1 e 65535.")
@@ -68,6 +81,20 @@ def main() -> int:
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     try:
+        if args.action == "users":
+            from .web_settings import prompt_new_password
+            from .web_users import WebUsers
+
+            accounts = WebUsers.for_profile(path)
+            if not accounts.path.is_file():
+                raise ValueError("Archivio utenti non disponibile. Configura il profilo con --setup.")
+            if args.user_action == "list":
+                for account in accounts.list():
+                    print(f"{account['username']}\t{account['role']}")
+            else:
+                password = prompt_new_password(args.username) if args.user_action in ("add", "passwd") else None
+                accounts.change(args.user_action, args.username, role=getattr(args, "role", None), password=password)
+            return 0
         if args.action == "devices":
             from .config import data_directory
             from .web_preferences import receiver_preferences
@@ -84,10 +111,11 @@ def main() -> int:
             config = Config.load(path) if path.exists() else Config.defaults(path)
             output = config.gpx_dir
         import_log(args.log, DsdNeoAdapter(ZoneInfo(args.timezone)), output)
-    except (OSError, ValueError, TypeError, ZoneInfoNotFoundError, ParseError, subprocess.TimeoutExpired) as error:
+    except (OSError, SQLiteError, ValueError, TypeError, ZoneInfoNotFoundError, ParseError,
+            subprocess.TimeoutExpired) as error:
         logging.error("%s", error)
         return 1
-    except KeyboardInterrupt:
+    except (EOFError, KeyboardInterrupt):
         return 130
     return 0
 

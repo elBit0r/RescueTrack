@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from rescuetrack.web_auth import WebAuth, hash_password
 from rescuetrack.web_settings import WebSettings
@@ -14,6 +14,16 @@ def basic(value):
 
 
 class WebAuthTest(unittest.TestCase):
+    def test_throttled_login_skips_user_lookup(self):
+        lookup = Mock(return_value=None)
+        auth = WebAuth(lookup=lookup)
+        with patch("rescuetrack.web_auth.monotonic", return_value=100):
+            for _ in range(5):
+                self.assertEqual(auth.login("192.0.2.1", "test", "incorrect"), (None, 0))
+            lookup.reset_mock()
+            self.assertEqual(auth.login("192.0.2.1", "test", "incorrect"), (None, 1))
+            lookup.assert_not_called()
+
     def test_backoff_is_per_ip_and_resets_after_success(self):
         auth = WebAuth("admin", hash_password("prova:è"))
         correct = basic("admin:prova:è")

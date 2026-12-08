@@ -11,7 +11,9 @@ import subprocess
 from collections import deque
 from dataclasses import asdict, replace
 from decimal import InvalidOperation
+from hashlib import sha256
 from html import escape
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import ip_address
 from pathlib import Path
@@ -42,11 +44,12 @@ from .symbols import SYMBOLS
 from .tracking import Operator
 from .version import __version__
 from .web_access import WebAccess
-from .web_auth import WebAuth, hash_password
+from .web_auth import WebAuth, hash_password, valid_password
 from .web_maps import WebMaps
 from .web_preferences import receiver_preferences, save_preferences
-from .web_settings import WebSettings, valid_password
+from .web_settings import WebSettings
 from .web_tls import tls_context
+from .web_users import WebUsers, open_users
 
 
 ROOT = Path(__file__).parent
@@ -55,8 +58,12 @@ CATALOG_CSV = {"channels": "canali.csv", "profiles": "anagrafica-id.csv"}
 CATALOG_BODY_LIMIT = 8 * 1024 * 1024
 GPX_BODY_LIMIT = 8 * 1024 * 1024
 DECODER_OUTPUT_LIMIT = 64 * 1024
+SESSION_COOKIE = "__Host-RescueTrack"
+SESSION_HEADER = "X-RescueTrack-Session"
 ASSETS = {
     "/": (ROOT / "web_assets/index.html", "text/html"),
+    "/login": (ROOT / "web_assets/login.html", "text/html"),
+    "/login.js": (ROOT / "web_assets/login.js", "text/javascript"),
     "/console.css": (ROOT / "web_assets/console.css", "text/css"),
     "/console.js": (ROOT / "web_assets/console.js", "text/javascript"),
     "/manifest.webmanifest": (ROOT / "web_assets/manifest.webmanifest", "application/manifest+json"),
@@ -447,13 +454,14 @@ class Console:
 
 
 class Server(ThreadingHTTPServer):
-    def __init__(self, address, console, auth, context, hostname, access):
+    def __init__(self, address, console, auth, context, hostname, access, *, users=None):
         ip, port = address
         if ip.version == 6:
             self.address_family = socket.AF_INET6
         self.bind_ip = ip
         self.console = console
         self.auth = auth
+        self.users = users
         self.context = context
         self.hostname = hostname
         self.access = access
@@ -502,7 +510,8 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
-    def headers_for(self, size, content_type, status, *, authenticate=False, filename=None, byte_range=None, retry_after=0):
+    def headers_for(self, size, content_type, status, *, authenticate=False, filename=None, byte_range=None,
+                    retry_after=0, cookie=None, location=None):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(size))
@@ -523,6 +532,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Retry-After", str(retry_after))
         if filename:
             self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+        if cookie is not None:
+            self.send_header("Set-Cookie", cookie)
+        if location is not None:
+            self.send_header("Location", location)
         self.end_headers()
 
     def reply(self, body, content_type, status=200, **options):
@@ -565,10 +578,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(block)
                 remaining -= len(block)
 
-    def json(self, body, status=200):
-        self.reply(json.dumps(body, ensure_ascii=False).encode(), "application/json", status)
+    def json(self, body, status=200, **options):
+        self.reply(json.dumps(body, ensure_ascii=False).encode(), "application/json", status, **options)
 
-    def authorized(self):
+    def valid_host(self):
         hosts = self.headers.get_all("Host", [])
         try:
             hostname = urlsplit("//" + hosts[0]).hostname if len(hosts) == 1 else None
@@ -586,41 +599,122 @@ class Handler(BaseHTTPRequestHandler):
         if not valid_host:
             self.json({"error": "Host non valido."}, 400)
             return False
-        if self.server.auth is not None:
-            authorization = self.headers.get("Authorization")
-            ip = self.client_address[0]
-            accepted, retry_after = self.server.auth.check(ip, authorization)
+        return True
+
+    def session_token(self):
+        try:
+            cookie = SimpleCookie(self.headers.get("Cookie", ""))
+        except CookieError:
+            return None
+        token = cookie.get(SESSION_COOKIE)
+        return token.value if token else None
+
+    def session_cookie(self, token):
+        cookie = f"{SESSION_COOKIE}={token or ''}; Path=/; Secure; HttpOnly; SameSite=Strict"
+        return cookie if token else cookie + "; Max-Age=0"
+
+    def session_binding(self, token):
+        # The page gets a fingerprint, never the secret in the HttpOnly cookie.
+        return sha256(token.encode()).hexdigest() if token else "local"
+
+    def check_session_binding(self, token, *, required=False):
+        binding = self.headers.get(SESSION_HEADER)
+        if (required or binding is not None) and binding != self.session_binding(token):
+            self.json({"error": "La sessione della scheda è cambiata.", "code": "session_changed"}, 409)
+            return False
+        return True
+
+    def end_session(self, token):
+        if token is not None:
+            self.server.auth.logout(token)
+            self.server.access.end_session(token)
+
+    def auth_unavailable(self):
+        LOGGER.exception("Archivio utenti non disponibile")
+        self.json({"error": "Archivio utenti non disponibile."}, 503)
+
+    def authorized(self, *, page=False):
+        self.username, self.role = None, "user"
+        self.auth_session = None
+        auth = self.server.auth
+        if auth is None:
+            return True
+        ip = self.client_address[0]
+        authorization = self.headers.get("Authorization")
+        # A browser with cached Basic credentials must still use the console login.
+        browser = page or "Sec-Fetch-Mode" in self.headers or SESSION_HEADER in self.headers
+        token = self.session_token()
+        try:
+            identity = auth.session_identity(token)
+            retry_after = 0
+            if identity is None and not browser and token is None:
+                identity, retry_after = auth.authenticate(ip, authorization)
+        except SQLiteError:
+            self.auth_unavailable()
+            return False
+        if identity is not None:
+            if not page and not self.check_session_binding(token, required=token is not None and self.command == "POST"):
+                return False
+            self.username, self.role = identity
+            self.auth_session = token
+            return True
+        if page:
+            self.headers_for(0, "text/plain", 303, location="/login")
+        elif browser or token is not None:
+            self.json({"error": "Autenticazione richiesta."}, 401)
+        else:
             if retry_after:
                 self.reply(b"Troppi tentativi di autenticazione", "text/plain", 429, retry_after=retry_after)
-                return False
-            if not accepted:
+            else:
                 if authorization is not None:
                     LOGGER.warning("Autenticazione web fallita da %s", ip)
                 self.reply(b"Autenticazione richiesta", "text/plain", 401, authenticate=True)
-                return False
-        return True
+        return False
+
+    def require_admin(self):
+        if self.role == "admin":
+            return True
+        self.json({"error": "Operazione riservata agli amministratori."}, 403)
+        return False
+
+    def account_permissions(self):
+        return {"username": self.username, "role": self.role,
+                "manageUsers": self.role == "admin" and self.server.users is not None}
 
     def do_GET(self):
-        if not self.authorized():
+        if not self.valid_host():
             return
         target = urlsplit(self.path)
+        path = target.path
+        if path == "/login" and self.server.auth is None:
+            self.headers_for(0, "text/plain", 303, location="/")
+            return
+        if (path == "/" or path not in ASSETS) and not self.authorized(page=path == "/"):
+            return
         params = parse_qs(target.query)
         filters = tuple(params.get(key, [""])[0].strip().casefold() for key in ("radio", "name", "kind", "query"))
         console = self.server.console
-        path = target.path
         try:
             if path in ASSETS:
                 asset, content_type = ASSETS[path]
                 body = asset.read_bytes()
                 if path == "/":
                     body = body.replace(b"{{version}}", escape(__version__).encode("utf-8"))
+                    body = body.replace(b"{{session_binding}}", self.session_binding(self.auth_session).encode("ascii"))
                 self.reply(body, content_type)
             elif path == "/healthz":
                 body, status = console.health()
                 self.json(body, status)
             elif path == "/api/bootstrap":
                 self.json({"providers": console.maps.providers(), "logHeaders": ("Tipo", *HEADERS[1:]),
-                           "icons": SYMBOLS, "configuredFrequency": console.configured_frequency})
+                           "icons": SYMBOLS, "configuredFrequency": console.configured_frequency,
+                           **self.account_permissions()})
+            elif path == "/api/users":
+                if self.require_admin():
+                    if self.server.users is None:
+                        self.json({"error": "Configura gli account con --setup."}, 404)
+                    else:
+                        self.json({"users": self.server.users.list(), "username": self.username})
             elif path == "/api/receiver":
                 self.json(console.receiver_status())
             elif path == "/api/decoder/log":
@@ -634,7 +728,9 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError:
                     client = None
                 state.update(self.server.access.presence(
-                    client, self.client_address[0], params.get("online") == ["1"]))
+                    client, self.client_address[0], params.get("online") == ["1"], self.username,
+                    session=self.auth_session))
+                state.update(self.account_permissions())
                 self.json(state)
             elif path == "/api/accesses":
                 before = int(params.get("before", [str(2**63 - 1)])[0])
@@ -714,25 +810,72 @@ class Handler(BaseHTTPRequestHandler):
                 data = stream.getvalue().encode("utf-8-sig")
             self.reply(data, "text/csv", filename=CATALOG_CSV[key])
 
+    def login(self):
+        auth = self.server.auth
+        if auth is None:
+            self.json({"error": "Il profilo usa l’accesso locale."}, 400)
+            return
+        payload = self.json_body(64 * 1024)
+        ip = self.client_address[0]
+        try:
+            token, retry_after = auth.login(ip, payload.get("username"), payload.get("password"))
+        except SQLiteError:
+            self.auth_unavailable()
+            return
+        if retry_after:
+            self.json({"error": "Troppi tentativi. Riprova tra qualche secondo."}, 429, retry_after=retry_after)
+        elif token is None:
+            LOGGER.warning("Autenticazione web fallita da %s", ip)
+            self.json({"error": "Nome utente o password non validi."}, 401)
+        else:
+            self.end_session(self.session_token())
+            self.json({"ok": True}, cookie=self.session_cookie(token))
+
     def do_POST(self):
-        if not self.authorized():
+        if not self.valid_host():
             return
         # A browser must preflight cross-origin requests that use this header.
         if self.headers.get("X-RescueTrack") != "1":
             self.json({"error": "Richiesta non autorizzata."}, 403)
             return
         try:
+            if self.path == "/api/login":
+                self.login()
+                return
+            if self.path == "/api/logout":
+                if self.server.auth is not None:
+                    token = self.session_token()
+                    if token is not None and not self.check_session_binding(token, required=True):
+                        return
+                    self.end_session(token)
+                self.json({"ok": True}, cookie=self.session_cookie(None))
+                return
+            if not self.authorized():
+                return
             console = self.server.console
             route = self.path.split("/")
             if (len(route) == 4 and route[1] == "api" and route[2] in CATALOG_CSV
                     and route[3] in {"import", "export"}):
+                if route[3] == "import" and not self.require_admin():
+                    return
                 self.catalog_csv(route[2], route[3])
                 return
-            if self.path == "/api/start":
+            if len(route) == 4 and route[1:3] == ["api", "users"] and route[3] in {"add", "delete", "role", "passwd"}:
+                if not self.require_admin():
+                    return
+                if self.server.users is None:
+                    self.json({"error": "Configura gli account con --setup."}, 404)
+                    return
+                payload = self.json_body(8192)
+                self.server.users.change(route[3], payload.get("username"), role=payload.get("role"),
+                                         password=payload.get("password"), actor=self.username)
+            elif self.path == "/api/start":
                 console.start(self.json_body(1024).get("frequency"))
             elif self.path == "/api/stop":
                 console.stop()
             elif self.path in {"/api/channels", "/api/profiles"}:
+                if not self.require_admin():
+                    return
                 console.store_records(self.path.removeprefix("/api/"), self.json_body(CATALOG_BODY_LIMIT))
             elif self.path == "/api/session/new":
                 self.json_body(1024)
@@ -766,6 +909,9 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.json({"error": "Comando non trovato."}, 404)
                 return
+        except PermissionError as error:
+            self.json({"error": str(error)}, 403)
+            return
         except (ValueError, OSError, SQLiteError, InvalidOperation, TypeError) as error:
             self.json({"error": str(error)}, 400)
             return
@@ -783,18 +929,24 @@ def run(config_path, bind, port, password_file):
         settings = WebSettings.load(config_path)
         bind = bind if bind is not None else settings.bind
         port = port if port is not None else settings.port
-        password_hash = settings.password_hash
+        users = None
         if password_file is not None:
+            if settings.managed_users or WebUsers.for_profile(config_path).path.exists():
+                raise ValueError("--password-file è disponibile solo per i profili senza archivio utenti.")
             password = password_file.read_text(encoding="utf-8").rstrip("\r\n")
             if not valid_password(password):
                 raise ValueError("Il file della password deve contenere una password.")
-            password_hash = hash_password(password)
+            auth = WebAuth(settings.username, hash_password(password))
             del password
-        if not bind.is_loopback and password_hash is None:
+            if settings.legacy_password:
+                settings.save(config_path)
+        else:
+            users = open_users(config_path, settings)
+            auth = WebAuth(lookup=users.credentials) if users is not None else None
+            if users is not None and (not settings.managed_users or settings.password_hash is not None):
+                replace(settings, password_hash=None, legacy_password=False, managed_users=True).save(config_path)
+        if not bind.is_loopback and auth is None:
             raise ValueError("Per un indirizzo non locale configura la password con --setup o --password-file.")
-        if settings.legacy_password:
-            settings.save(config_path)
-        auth = WebAuth(settings.username, password_hash) if password_hash is not None else None
 
         initialize_storage(config_path)
         config = Config.load(config_path) if config_path.exists() else Config.defaults(config_path)
@@ -804,8 +956,8 @@ def run(config_path, bind, port, password_file):
         maps = WebMaps(data / "maps", config)
         console = Console(config, TrackingSession(directory / ACTIVE_NAME), Catalog(config_path, config),
                           maps, data / "receiver.json")
-        access = WebAccess(data / "web-access.sqlite3", settings.username if auth is not None else None)
-        with Server((bind, port), console, auth, context, config.web_hostname, access) as server:
+        access = WebAccess(data / "web-access.sqlite3", session_active=auth.session_active if auth else None)
+        with Server((bind, port), console, auth, context, config.web_hostname, access, users=users) as server:
             def interrupt(signum, frame):
                 raise KeyboardInterrupt
 

@@ -2,7 +2,8 @@
 <html lang="it">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="rescuetrack-session" content="{{session_binding}}">
   <title>RescueTrack</title>
   <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
   <link rel="icon" href="/rescuetrack.png">
@@ -24,12 +25,15 @@
         <button id="decoder-log" data-icon="Log" type="button">Log del decoder</button>
         <button id="edit-providers" data-icon="Cartografia" type="button">Gestione provider</button>
         <button id="appearance" data-icon="Opzioni" type="button">Aspetto</button>
-        <button id="edit-channels" data-icon="Ripetitore" type="button" disabled>Gestione canali</button>
-        <button id="edit-profiles" data-icon="Squadra" type="button" disabled>Anagrafica ID</button>
+        <button id="edit-channels" data-icon="Ripetitore" type="button" hidden disabled>Gestione canali</button>
+        <button id="edit-profiles" data-icon="Squadra" type="button" hidden disabled>Anagrafica ID</button>
+        <button id="edit-users" data-icon="Squadra" type="button" hidden>Gestione utenti</button>
         <hr>
         <button id="about" type="button">About</button>
       </nav>
     </details>
+    <button id="mobile-receiver" class="mobile-only" type="button" aria-expanded="false"
+            aria-controls="receiver record-audio">Ricevitore <span id="mobile-channel"></span></button>
     <form id="receiver">
       <select id="channel" aria-label="Canale di ricezione" disabled></select>
       <label id="manual-frequency">Frequenza (Hz) <input id="frequency" type="number" min="1" max="4294967295" step="1" required disabled></label>
@@ -43,6 +47,10 @@
       <span id="receiver-status-detail"></span>
     </div>
     <span id="session-status" role="status"></span>
+    <div id="console-account" hidden>
+      <span id="console-username"></span>
+      <button id="logout" type="button" hidden>Esci</button>
+    </div>
     <div class="clock-and-logo">
       <button id="accesses" data-icon="Squadra" type="button" aria-haspopup="dialog"
               aria-label="Client online e registro accessi" title="Client online e registro accessi">
@@ -70,7 +78,14 @@
     <div id="radio-divider" class="divider" role="separator" aria-orientation="vertical"
          aria-label="Larghezza elenco radio" aria-controls="radio-panel" tabindex="0"></div>
     <section id="map-panel" class="map-panel" aria-label="Mappa operativa">
-      <div class="toolbar">
+      <div class="toolbar mobile-only map-tools">
+        <button id="fit-radios" type="button" disabled>Inquadra tutte</button>
+        <button id="pick-coordinates" type="button" aria-pressed="false">Copia coordinate</button>
+        <button id="mobile-map-options" type="button" aria-expanded="false"
+                aria-controls="map-options">Cartografia</button>
+        <span id="pick-instructions" role="status" hidden>Tocca un punto sulla mappa.</span>
+      </div>
+      <div class="toolbar" id="map-options">
         <label>Cartografia <select id="provider"></select></label>
         <label><input id="local-only" type="checkbox"> Solo mappe locali</label>
         <span><button id="download-map" data-icon="Scarica" type="button" disabled>Scarica mappa offline</button></span>
@@ -86,6 +101,8 @@
       <div class="toolbar log-header">
         <h2 id="log-title">Log delle comunicazioni</h2>
         <div class="log-actions">
+          <button id="mobile-filters" class="mobile-only" type="button" aria-expanded="false"
+                  aria-controls="filters">Filtri</button>
           <button id="configure-log" data-icon="Opzioni" type="button" disabled>Colonne</button>
           <a id="export-log" class="button" data-icon="Scarica" href="/export/log.csv">Esporta CSV</a>
         </div>
@@ -101,6 +118,7 @@
         <label>Cerca <input name="query" type="search"></label>
         <button type="reset">Azzera filtri</button>
       </form>
+      <ul id="mobile-log" class="mobile-only" aria-label="Comunicazioni"></ul>
       <div class="table-scroll">
         <table>
           <thead><tr id="log-headings"></tr></thead>
@@ -109,6 +127,11 @@
       </div>
     </section>
   </main>
+  <nav id="mobile-views" class="mobile-only" aria-label="Viste della console">
+    <button type="button" data-view="map" aria-controls="map-panel" aria-current="true">Mappa</button>
+    <button type="button" data-view="radio" aria-controls="radio-panel">Radio</button>
+    <button type="button" data-view="log" aria-controls="log-panel">Log</button>
+  </nav>
 
   <div id="row-actions" role="group" hidden></div>
 
@@ -145,6 +168,32 @@
       <div class="toolbar dialog-actions">
         <button id="close-catalog" type="button" data-cancel-editor>Annulla</button>
         <button id="save-catalog" data-icon="Salva" class="primary" type="submit">Salva</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="users-dialog" aria-labelledby="users-title">
+    <form id="users-form" autocomplete="off">
+      <h2 id="users-title">Gestione utenti</h2>
+      <div class="dialog-body">
+        <label class="stacked-field">Account <select id="user-account"></select></label>
+        <label id="new-user-field" class="stacked-field">Nome utente <input id="new-username" maxlength="256"></label>
+        <label class="stacked-field">Ruolo
+          <select id="user-role">
+            <option value="user">Utente</option>
+            <option value="admin">Amministratore</option>
+          </select>
+        </label>
+        <label class="stacked-field"><span id="user-password-label">Password</span>
+          <input id="user-password" type="password" maxlength="1024" autocomplete="new-password">
+        </label>
+      </div>
+      <p id="users-status" class="dialog-status" role="status"></p>
+      <div class="toolbar dialog-actions">
+        <button type="button" data-close>Chiudi</button>
+        <button id="delete-user" type="button" hidden>Elimina utente</button>
+        <button id="reset-user-password" type="button" hidden>Reimposta password</button>
+        <button id="save-user" class="primary" type="submit">Crea utente</button>
       </div>
     </form>
   </dialog>

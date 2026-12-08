@@ -98,6 +98,21 @@ header[data-state="error"] .receiver-status {
 #receiver-status-detail:empty { display: none; }
 #map-status { color: var(--muted); overflow-wrap: anywhere; }
 .clock-and-logo { margin-inline-start: auto; display: flex; align-items: center; gap: .4rem; }
+#console-account { display: flex; align-items: center; gap: .4rem; min-width: 0; }
+#console-username { max-inline-size: 15ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.login-page { display: grid; place-items: center; padding: 1rem; }
+#login-form {
+    display: grid;
+    gap: 1rem;
+    width: min(100%, 24rem);
+    padding: 1.25rem;
+    background: var(--alternate);
+    border: 1px solid var(--border);
+    border-radius: .5rem;
+}
+#login-form input { width: 100%; font-size: 16px; }
+#login-error { color: var(--error); margin: 0; }
+#login-error:empty { display: none; }
 #accesses { display: inline-flex; align-items: center; border-color: transparent; padding-inline: .35rem; }
 #accesses .radio-icon { margin-right: .25rem; }
 #online-count { font-size: .85rem; font-variant-numeric: tabular-nums; }
@@ -328,21 +343,99 @@ dialog h2 { position: sticky; top: 0; z-index: 3; background: var(--header); pad
 #catalog-error:empty { display: none; }
 #catalog-error[data-imported] { color: var(--muted); }
 
-@media (max-width: 640px) {
-    main {
-        min-height: 36rem;
-        grid-template:
-            "radio" auto
-            "map" minmax(13rem, var(--upper-share, 2fr))
-            "log-divider" 5px
-            "log" minmax(9rem, var(--lower-share, 1fr))
-            / minmax(0, 1fr);
+.mobile-only, .radio-position > span + span { display: none; }
+
+@media (max-width: 640px), (max-width: 950px) and (orientation: landscape) and (pointer: coarse) {
+    body {
+        padding: env(safe-area-inset-top) env(safe-area-inset-right)
+                 env(safe-area-inset-bottom) env(safe-area-inset-left);
     }
-    #console-menu { order: -1; }
-    #receiver { order: 1; flex-basis: 100%; }
+    header { gap: .25rem .5rem; }
+    header .receiver-status, header:not([data-state="active"]) .receiver-status {
+        order: 2;
+        flex-basis: 100%;
+        padding: .2rem .45rem;
+        font-size: .9rem;
+    }
+    #session-status { order: 3; }
+    #session-status:empty { display: none; }
+    #console-username { max-inline-size: min(15ch, 24vw); }
+    .clock-and-logo { gap: .2rem; }
+    #clock, header h1 { display: none; }
+    #mobile-receiver { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+    #mobile-channel:not(:empty)::before { content: " · "; }
+    #receiver { order: 4; flex-basis: 100%; }
+    #record-audio { order: 5; }
     #channel { max-width: 100%; }
-    aside { max-height: 8rem; border-bottom: 1px solid var(--border); }
-    #radio-divider { display: none; }
+    header:has(#mobile-receiver[aria-expanded="false"]) :is(#receiver, #record-audio, #receiver-status-detail) {
+        display: none;
+    }
+    .menu-panel { max-height: 75dvh; overflow: auto; }
+    main {
+        display: flex;
+        flex-direction: column;
+        min-height: min(13rem, 55dvh);
+    }
+    main > :is(#map-panel, #radio-panel, #log-panel) { flex: 1; min-height: 0; }
+    main:not([data-view="radio"]) > #radio-panel,
+    main:not([data-view="log"]) > #log-panel,
+    main:is([data-view="radio"], [data-view="log"]) > #map-panel,
+    main > .divider { display: none; }
+
+    .mobile-only { display: revert; }
+    button, summary, select, .button { min-height: 44px; }
+    input:is([type="search"], [type="number"], [type="text"]), select, textarea { font-size: 16px; }
+    #radios .radio-visibility { inline-size: 1.4rem; block-size: 1.4rem; margin: .75rem .45rem 0; }
+    #radios .radio-branch > details > summary { padding-inline-end: 3.25rem; }
+    #radios .row-actions-trigger { min-width: 44px; }
+    .radio-position > span:first-child { display: none; }
+    .radio-position > span + span { display: inline; }
+    #radio-panel, #log-panel { overscroll-behavior: contain; }
+    #mobile-views {
+        flex: none;
+        position: sticky;
+        bottom: env(safe-area-inset-bottom);
+        z-index: 1000;
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: .35rem;
+        padding: .35rem .6rem;
+        border-top: 1px solid var(--border);
+        background: var(--surface);
+    }
+    #mobile-views [aria-current="true"] { background: var(--selection); border-color: var(--focus); }
+
+    .map-tools { display: flex; }
+    .map-tools button { flex: auto; }
+    #pick-instructions { flex-basis: 100%; }
+    #map-panel:has(#mobile-map-options[aria-expanded="false"]) #map-options { display: none; }
+    #map-options { max-height: 32dvh; overflow: auto; }
+    #map .leaflet-control-zoom a { width: 44px; height: 44px; line-height: 44px; }
+    #map .leaflet-popup-content { max-width: calc(100vw - 5rem); overflow-wrap: anywhere; }
+    #map .leaflet-popup-close-button { width: 36px; height: 36px; }
+    .map-coordinates { max-width: 100%; }
+    .radio-map-coordinates { margin-top: .35rem; }
+
+    #log-panel :is(.table-scroll, #configure-log),
+    #log-panel:has(#mobile-filters[aria-expanded="false"]) #filters { display: none; }
+    #mobile-log { list-style: none; margin: 0; padding: .45rem; }
+    #mobile-log > li {
+        background: var(--base);
+        border: 1px solid var(--border);
+        border-radius: .4rem;
+        margin-block-end: .4rem;
+        padding: .35rem .55rem;
+        overflow-wrap: anywhere;
+    }
+    #mobile-log > .sms-unread { border-inline-start: .25rem solid var(--sms-accent); }
+    #mobile-log summary { padding: .5rem; }
+    #mobile-log .log-card-time { display: block; color: var(--muted); }
+    #mobile-log dl { margin: .5rem 0; }
+    #mobile-log dt { color: var(--muted); }
+    #mobile-log dd { margin: 0 0 .45rem; white-space: pre-wrap; }
+    #mobile-log .log-card-actions { display: flex; align-items: center; gap: .4rem; margin-top: .35rem; }
+    #mobile-log .sms-status { min-height: 44px; }
+    #call-player { max-width: 100%; }
 }
 
 .fix-time {
@@ -361,6 +454,9 @@ dialog h2 { position: sticky; top: 0; z-index: 3; background: var(--header); pad
     align-content: start;
 }
 .settings-grid input:not([type="checkbox"], [type="radio"]), .stacked-field input { width: 100%; }
+#users-dialog { width: min(94vw, 34rem); }
+#users-dialog .dialog-body { display: grid; gap: .65rem; }
+#users-dialog select { min-width: 0; width: 100%; }
 .dialog-status { margin: .5rem .85rem; }
 .dialog-status:empty, #receiver-availability:empty { display: none; }
 .decoder-output {

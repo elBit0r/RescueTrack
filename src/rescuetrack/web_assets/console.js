@@ -1,6 +1,7 @@
 "use strict";
 
 const $ = selector => document.querySelector(selector);
+const sessionBinding = $('meta[name="rescuetrack-session"]').content;
 const map = L.map("map").setView([42.5, 12.5], 5);
 const tracks = L.featureGroup().addTo(map);
 const hiddenRadioIds = new Set();
@@ -12,6 +13,12 @@ const status = $("#status");
 const receiverStatusDetail = $("#receiver-status-detail");
 const radios = $("#radios");
 const log = $("#log");
+const mobileLog = $("#mobile-log");
+const mobileLayout = matchMedia("(max-width: 640px), (max-width: 950px) and (orientation: landscape) and (pointer: coarse)");
+const workspace = $("main");
+const mobileViews = $("#mobile-views");
+const pickCoordinates = $("#pick-coordinates");
+let logColumnLabels = [];
 const filters = $("#filters");
 const provider = $("#provider");
 const localOnly = $("#local-only");
@@ -33,6 +40,8 @@ const receiverStates = {
 const menu = $("#console-menu");
 const confirmDialog = $("#confirm-dialog");
 const accessDialog = $("#access-dialog");
+const usersDialog = $("#users-dialog");
+let canEditCatalog = false;
 const accessClientKey = "rescuetrack-access-client";
 const accessClient = localStorage.getItem(accessClientKey) || crypto.randomUUID();
 localStorage.setItem(accessClientKey, accessClient);
@@ -141,7 +150,89 @@ resizableSplit({
     handle: $("#log-divider"), first: $("#map-panel"), second: $("#log-panel"),
     axis: "y", shares: ["--upper-share", "--lower-share"],
 });
-new ResizeObserver(() => map.invalidateSize({debounceMoveend: true})).observe($("#map"));
+const mapContainer = map.getContainer();
+function resizeVisibleMap() {
+    if (mapContainer.offsetWidth && mapContainer.offsetHeight) {
+        map.invalidateSize({debounceMoveend: true});
+    }
+}
+new ResizeObserver(resizeVisibleMap).observe(mapContainer);
+
+function setCoordinatePicking(active) {
+    pickCoordinates.setAttribute("aria-pressed", String(active));
+    $("#pick-instructions").hidden = !active;
+}
+
+function selectMobileView(view, focus = false) {
+    workspace.dataset.view = view;
+    for (const button of mobileViews.querySelectorAll("button")) {
+        if (button.dataset.view === view) {
+            button.setAttribute("aria-current", "true");
+            if (focus) button.focus({preventScroll: true});
+        } else {
+            button.removeAttribute("aria-current");
+        }
+    }
+    setCoordinatePicking(false);
+    if (view === "map") {
+        resizeVisibleMap();
+        centerInitialTracks();
+    }
+}
+
+function revealMap() {
+    if (mobileLayout.matches && workspace.dataset.view !== "map") selectMobileView("map", true);
+}
+
+mobileViews.addEventListener("click", event => {
+    const view = event.target.closest("button")?.dataset.view;
+    if (view) selectMobileView(view);
+});
+
+mobileLayout.addEventListener("change", () => {
+    if (!mobileLayout.matches) {
+        setCoordinatePicking(false);
+        resizeVisibleMap();
+        centerInitialTracks();
+    }
+    renderLogRows();
+});
+
+for (const selector of ["#mobile-receiver", "#mobile-map-options", "#mobile-filters"]) {
+    const button = $(selector);
+    button.addEventListener("click", () => {
+        button.setAttribute("aria-expanded", String(button.getAttribute("aria-expanded") !== "true"));
+    });
+}
+
+pickCoordinates.addEventListener("click", () => {
+    setCoordinatePicking(pickCoordinates.getAttribute("aria-pressed") !== "true");
+});
+mapContainer.addEventListener("click", event => {
+    if (pickCoordinates.getAttribute("aria-pressed") !== "true"
+        || event.target.closest(".leaflet-control, .leaflet-popup")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setCoordinatePicking(false);
+    showCoordinates(map.mouseEventToLatLng(event));
+}, {capture: true});
+
+function fitRadios() {
+    const bounds = tracks.getBounds();
+    if (bounds.isValid()) map.fitBounds(bounds, {maxZoom: 14, padding: [24, 24]});
+}
+
+function centerInitialTracks() {
+    const hasTracks = tracks.getBounds().isValid();
+    $("#fit-radios").disabled = !hasTracks;
+    if (!hasTracks) centered = false;
+    if (hasTracks && !centered && $("#map").offsetWidth) {
+        fitRadios();
+        centered = true;
+    }
+}
+$("#fit-radios").addEventListener("click", fitRadios);
+
 
 function element(tag, label) {
     const node = document.createElement(tag);
@@ -192,10 +283,12 @@ function rowActionsTrigger(id, label, surface, actions) {
 
     function open(x, y) {
         closeRowActions();
+        const controls = actions();
+        if (!controls.length) return;
         activeRowTrigger = id;
         trigger.setAttribute("aria-expanded", "true");
         rowActions.setAttribute("aria-label", `Azioni per ${label}`);
-        rowActions.replaceChildren(...actions());
+        rowActions.replaceChildren(...controls);
         rowActions.hidden = false;
         const {offsetWidth, offsetHeight} = rowActions;
         rowActions.style.left = `${Math.max(0, Math.min(x, document.documentElement.clientWidth - offsetWidth))}px`;
@@ -275,11 +368,15 @@ function radioPointButton(label, title, position, stamp, marker, layer, reveal, 
     const [latitude, longitude] = position;
     popup.append(popupTime, element("div", `Latitudine: ${latitude}°`),
                  element("div", `Longitudine: ${longitude}°`));
+    const coordinates = coordinateControls(L.latLng(position), () => marker.getPopup().update());
+    coordinates.classList.add("mobile-only", "radio-map-coordinates");
+    popup.append(coordinates);
     marker.bindPopup(popup).addTo(layer);
     marker.on("popupopen", () => updateFixTime(popupTime, Date.now()));
     const button = element("button", label);
     button.addEventListener("click", () => {
         reveal();
+        revealMap();
         map.setView(position, Math.max(map.getZoom(), 14));
         marker.openPopup();
     });
@@ -337,8 +434,12 @@ function showRadios(entries) {
             summary.append(fixTime(latestTime));
             const marker = L.marker(latest, {icon: pin})
                 .bindTooltip(element("span", `${name} · ID ${id} · Ultima posizione ricevuta`));
-            branch.append(radioPointButton("Ultima posizione", title, latest, latestTime,
-                                           marker, layer, reveal, notes));
+            const positionButton = radioPointButton("Ultima posizione", title, latest, latestTime,
+                                                    marker, layer, reveal, notes);
+            positionButton.replaceChildren(element("span", "Ultima posizione"),
+                                           element("span", "Mostra sulla mappa"));
+            positionButton.className = "radio-position";
+            branch.append(positionButton);
         } else {
             branch.append(element("p", "Nessuna posizione ricevuta"));
         }
@@ -363,21 +464,17 @@ function showRadios(entries) {
         item.className = "radio-branch";
         const actionTrigger = rowActionsTrigger(`radio-actions-${id}`, title, summary, () => [
             ...(latest ? [downloadLink("Scarica GPX", `/export/gpx/${id}`)] : []),
-            rowAction("Modifica anagrafica ID…", () => openCatalog("profiles", "Anagrafica ID", id)),
+            ...(canEditCatalog ? [rowAction("Modifica anagrafica ID…",
+                                         () => openCatalog("profiles", "Anagrafica ID", id))] : []),
         ]);
+        actionTrigger.hidden = !latest && !canEditCatalog;
         if (toggle.checked && !toggle.disabled) tracks.addLayer(layer);
         item.append(toggle, branch, actionTrigger);
         radios.append(item);
     }
     if (activeRowTrigger && !document.getElementById(activeRowTrigger)) closeRowActions();
     if (focusedControl) document.getElementById(focusedControl)?.focus({preventScroll: true});
-    const hasTracks = tracks.getBounds().isValid();
-    if (!centered && hasTracks) {
-        map.fitBounds(tracks.getBounds(), {maxZoom: 14, padding: [24, 24]});
-        centered = true;
-    } else if (!hasTracks) {
-        centered = false;
-    }
+    centerInitialTracks();
 }
 
 function updateSmsBadges() {
@@ -436,7 +533,70 @@ function c2Measurements(coordinates) {
     return [distanceFormat.format(distance / 1000), azimuth];
 }
 
+function renderMobileLog() {
+    const openCards = new Set([...mobileLog.querySelectorAll("details[open]")].map(card => card.dataset.key));
+    const active = document.activeElement;
+    const activeCard = active.closest("#mobile-log details");
+    const fragment = document.createDocumentFragment();
+    let focus;
+    for (const [index, row] of logRows.entries()) {
+        const [kind, received, radioId, operator] = row;
+        const smsId = logSmsIds[index];
+        const audioId = logAudioIds[index];
+        const unread = smsId && !readSms.has(smsId);
+        const item = element("li");
+        if (unread) item.className = "sms-unread";
+        const card = element("details");
+        card.dataset.key = smsId || audioId || JSON.stringify(row);
+        card.open = openCards.has(card.dataset.key);
+        const identity = [operator, radioId && `ID ${radioId}`].filter(Boolean).join(" · ");
+        const heading = element("summary", [kind, identity, unread && "Da leggere"].filter(Boolean).join(" · "));
+        if (received) {
+            const time = element("span", received);
+            time.className = "log-card-time";
+            heading.append(time);
+        }
+        const values = element("dl");
+        for (const [field, value] of [...row, ...c2Measurements(row[logCoordinateColumn])].entries()) {
+            if (field <= 3 || !value) continue;
+            values.append(element("dt", logColumnLabels[field]), element("dd", value));
+        }
+        card.append(heading);
+        if (values.childElementCount) card.append(values);
+        const actions = element("div");
+        actions.className = "log-card-actions";
+        if (unread) {
+            const read = element("button", "Segna come letto");
+            read.type = "button";
+            read.className = "sms-status";
+            read.dataset.readSms = smsId;
+            actions.append(read);
+        }
+        if (audioId) {
+            const play = element("button", "▶ Play");
+            play.type = "button";
+            play.dataset.recording = audioId;
+            play.setAttribute("aria-label", "Riproduci chiamata");
+            actions.append(play);
+        }
+        if (actions.childElementCount) card.append(actions);
+        if (activeCard?.dataset.key === card.dataset.key) {
+            focus = active.dataset.recording ? actions.querySelector("[data-recording]") : heading;
+        }
+        item.append(card);
+        fragment.append(item);
+    }
+    if (!logRows.length) fragment.append(element("li", "Nessuna comunicazione."));
+    mobileLog.replaceChildren(fragment);
+    focus?.focus({preventScroll: true});
+}
+
 function renderLogRows() {
+    if (mobileLayout.matches) {
+        renderMobileLog();
+        return;
+    }
+
     const focusedSms = document.activeElement?.closest("#log tr[data-sms-id]")?.dataset.smsId;
     const focusedAudio = document.activeElement?.dataset.recording;
     let focusedButton;
@@ -503,25 +663,38 @@ function closeCallPlayer() {
 
 $("#close-call-player").addEventListener("click", closeCallPlayer);
 
-log.addEventListener("click", async event => {
-    const audioId = event.target.closest("button[data-recording]")?.dataset.recording;
-    if (audioId) {
-        callPlayer.src = "/api/recordings/" + audioId;
-        callPlayback.hidden = false;
-        try {
-            await callPlayer.play();
-        } catch (error) {
-            if (error.name !== "AbortError") sessionStatus.textContent = "Registrazione non riproducibile.";
-        }
-        return;
+async function playRecording(audioId) {
+    callPlayer.src = "/api/recordings/" + audioId;
+    callPlayback.hidden = false;
+    try {
+        await callPlayer.play();
+    } catch (error) {
+        if (error.name !== "AbortError") sessionStatus.textContent = "Registrazione non riproducibile.";
     }
-    const smsId = event.target.closest("tr.sms-unread")?.dataset.smsId;
-    if (!smsId) return;
+}
+
+function markSmsRead(smsId) {
     readSms.add(smsId);
     readSms = new Set([...readSms].filter(id => Object.hasOwn(smsSenders, id)));
     localStorage.setItem(readSmsKey, JSON.stringify([...readSms]));
     renderLogRows();
     updateSmsBadges();
+}
+
+log.addEventListener("click", event => {
+    const audioId = event.target.closest("button[data-recording]")?.dataset.recording;
+    if (audioId) {
+        playRecording(audioId);
+        return;
+    }
+    const smsId = event.target.closest("tr.sms-unread")?.dataset.smsId;
+    if (smsId) markSmsRead(smsId);
+});
+
+mobileLog.addEventListener("click", event => {
+    const button = event.target.closest("button");
+    if (button?.dataset.recording) playRecording(button.dataset.recording);
+    if (button?.dataset.readSms) markSmsRead(button.dataset.readSms);
 });
 
 window.addEventListener("storage", event => {
@@ -532,7 +705,7 @@ window.addEventListener("storage", event => {
 });
 
 function configureLogColumns(headers) {
-    const labels = [...headers, "Distanza da CCR (km)", "Azimut da CCR (°)"];
+    const labels = logColumnLabels = [...headers, "Distanza da CCR (km)", "Azimut da CCR (°)"];
     const headingTips = {
         "Distanza da CCR (km)": "Distanza in linea d’aria dal CCR",
         "Azimut da CCR (°)": "Direzione dal CCR, misurata in senso orario dal nord geografico",
@@ -754,7 +927,7 @@ function selectDefaultFrequency(value) {
 }
 
 function openCatalog(key, title, radioId) {
-    if (!catalogs) return;
+    if (!canEditCatalog || !catalogs) return;
     editor = key;
     catalogEditorRevision = catalogRevisions[key];
     $("#catalog-title").textContent = title;
@@ -883,9 +1056,18 @@ function showMapJob(job) {
 }
 
 async function fetchResponse(path, options = {}) {
-    const response = await fetch(path, options);
-    if (response.status === 401) throw new Error("Autenticazione richiesta");
-    if (!response.ok) throw new Error((await response.json()).error);
+    const headers = new Headers(options.headers);
+    headers.set("X-RescueTrack-Session", sessionBinding);
+    const response = await fetch(path, {...options, headers});
+    if (response.status === 401) {
+        window.location.replace("/login");
+        throw new Error("Autenticazione richiesta");
+    }
+    if (!response.ok) {
+        const error = await response.json();
+        if (response.status === 409 && error.code === "session_changed") window.location.replace("/");
+        throw new Error(error.error);
+    }
     return response;
 }
 
@@ -908,6 +1090,8 @@ function filterQuery() {
 
 function updateFrequencyField() {
     $("#manual-frequency").hidden = Boolean(channel.value);
+    const selected = catalogs?.channels.find(item => String(item.frequency) === channel.value);
+    $("#mobile-channel").textContent = selected?.name ?? (frequency.value ? `${frequency.value} Hz` : "");
 }
 
 function showReceiverStatus(state, detail = "") {
@@ -1015,7 +1199,7 @@ function showDialogError(target, message) {
     target.focus();
 }
 
-for (const dialog of document.querySelectorAll("dialog:has(form)")) {
+for (const dialog of document.querySelectorAll("dialog:has(form):not(#users-dialog)")) {
     const notice = element("span", "Modifiche da salvare");
     notice.className = "draft-notice";
     notice.setAttribute("role", "status");
@@ -1122,6 +1306,7 @@ async function refresh() {
     window.clearTimeout(nextRefresh);
     const number = ++requestNumber;
     const query = filterQuery();
+    $("#mobile-filters").textContent = [...query.values()].some(Boolean) ? "Filtri attivi" : "Filtri";
     $("#export-log").href = "/export/log.csv?" + query;
     if (revision !== undefined) query.set("revision", revision);
     if (accessDialog.open) query.set("online", "1");
@@ -1130,6 +1315,7 @@ async function refresh() {
             headers: {"X-RescueTrack-Client": accessClient},
         });
         if (number !== requestNumber) return;
+        showAccountPermissions(data);
         showAccessPresence(data);
         showCatalog(data.catalog, data.catalogRevisions);
         if (revision === undefined && !frequency.value && data.frequency !== null) {
@@ -1140,6 +1326,7 @@ async function refresh() {
             }
         }
         if (data.radios) showRadios(data.radios);
+        updateFrequencyField();
         revision = data.revision;
         smsSenders = data.sms;
         if (latestState && latestState.sessionId !== data.sessionId) {
@@ -1158,7 +1345,8 @@ async function refresh() {
     } catch (error) {
         if (number !== requestNumber) return;
         showAccessPresence();
-        showReceiverStatus(undefined, error.message);
+        status.textContent = "Connessione al server persa";
+        receiverStatusDetail.textContent = error.message;
         latestState = undefined;
         showState(undefined);
         revision = undefined;
@@ -1212,12 +1400,156 @@ $("#receiver").addEventListener("submit", event => {
     event.preventDefault();
     command("/api/start", {frequency: Number(frequency.value)});
 });
-stop.addEventListener("click", () => command("/api/stop"));
+stop.addEventListener("click", async () => {
+    if (mobileLayout.matches && !await confirmAction("Ferma ricevitore",
+        "La ricezione DMR sul server verrà interrotta.", "Ferma ricevitore")) return;
+    if (!stop.disabled) command("/api/stop");
+});
 filters.addEventListener("input", refresh);
 filters.addEventListener("reset", () => window.setTimeout(refresh, 0));
 filters.addEventListener("submit", event => { event.preventDefault(); refresh(); });
 $("#edit-channels").addEventListener("click", () => openCatalog("channels", "Gestione canali"));
 $("#edit-profiles").addEventListener("click", () => openCatalog("profiles", "Anagrafica ID"));
+
+function showAccountPermissions(data) {
+    const accountName = data.username ?? "Accesso locale";
+    const username = $("#console-username");
+    if (username.textContent !== accountName) {
+        username.textContent = accountName;
+        username.title = accountName;
+    }
+    $("#console-account").hidden = false;
+    $("#logout").hidden = data.username == null;
+    const mayEdit = data.role === "admin";
+    if (canEditCatalog !== mayEdit) closeRowActions();
+    canEditCatalog = mayEdit;
+    $("#edit-channels").hidden = $("#edit-profiles").hidden = !mayEdit;
+    $("#edit-users").hidden = !data.manageUsers;
+    if (!mayEdit && catalogDialog.open) catalogDialog.close();
+    if (!data.manageUsers && usersDialog.open) usersDialog.close();
+}
+
+$("#logout").addEventListener("click", async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+        await request("/api/logout", postOptions({}));
+        window.location.replace("/login");
+    } catch (error) {
+        button.disabled = false;
+        commandError = error.message;
+        refresh();
+    }
+});
+window.addEventListener("pageshow", event => {
+    if (event.persisted) refresh();
+});
+
+const userAccount = $("#user-account");
+const newUsername = $("#new-username");
+const userRole = $("#user-role");
+const userPassword = $("#user-password");
+const usersStatus = $("#users-status");
+let currentUsername;
+let usersBusy = false;
+
+function showSelectedAccount() {
+    const creating = !userAccount.value;
+    $("#new-user-field").hidden = !creating;
+    newUsername.required = userPassword.required = creating;
+    userRole.value = userAccount.selectedOptions[0]?.dataset.role ?? "user";
+    userPassword.value = "";
+    $("#user-password-label").textContent = creating ? "Password" : "Nuova password";
+    $("#save-user").textContent = creating ? "Crea utente" : "Salva ruolo";
+    $("#reset-user-password").hidden = $("#delete-user").hidden = creating;
+    usersStatus.textContent = "";
+}
+
+async function loadUsers(selected = "") {
+    const data = await request("/api/users");
+    currentUsername = data.username;
+    const add = new Option("Nuovo utente", "");
+    userAccount.replaceChildren(add, ...data.users.map(({username, role}) => {
+        const label = role === "admin" ? "Amministratore" : "Utente";
+        const option = new Option(`${username} · ${label}`, username);
+        option.dataset.role = role;
+        return option;
+    }));
+    userAccount.value = data.users.some(user => user.username === selected) ? selected : "";
+    showSelectedAccount();
+}
+
+async function updateUsers(action, username, fields = {}) {
+    if (usersBusy) return;
+    usersBusy = true;
+    usersStatus.textContent = "";
+    const controls = usersDialog.querySelectorAll("input, select, button");
+    controls.forEach(control => control.inert = true);
+    try {
+        await request(`/api/users/${action}`, postOptions({username, ...fields}));
+        if (action === "add") newUsername.value = "";
+        userPassword.value = "";
+        if (username === currentUsername && (action === "delete" || action === "passwd"
+            || (action === "role" && fields.role === "user"))) {
+            usersDialog.close();
+            refresh();
+            return;
+        }
+        await loadUsers(username);
+        usersStatus.textContent = "Modifiche salvate.";
+    } catch (error) {
+        showDialogError(usersStatus, error.message);
+    } finally {
+        controls.forEach(control => control.inert = false);
+        usersBusy = false;
+    }
+}
+
+$("#edit-users").addEventListener("click", async () => {
+    closeMenu();
+    try {
+        await loadUsers();
+        if (!$("#edit-users").hidden && !usersDialog.open) usersDialog.showModal();
+    } catch (error) {
+        commandError = error.message;
+        refresh();
+    }
+});
+userAccount.addEventListener("change", showSelectedAccount);
+usersDialog.addEventListener("cancel", event => {
+    if (usersBusy) event.preventDefault();
+});
+usersDialog.addEventListener("close", () => {
+    newUsername.value = userPassword.value = "";
+    menu.querySelector("summary").focus();
+});
+$("#users-form").addEventListener("submit", event => {
+    event.preventDefault();
+    if (userAccount.value) {
+        updateUsers("role", userAccount.value, {role: userRole.value});
+    } else {
+        updateUsers("add", newUsername.value.trim(), {role: userRole.value, password: userPassword.value});
+    }
+});
+userPassword.addEventListener("keydown", event => {
+    if (event.key === "Enter" && userAccount.value) {
+        event.preventDefault();
+        $("#reset-user-password").click();
+    }
+});
+$("#reset-user-password").addEventListener("click", () => {
+    if (!userPassword.value) {
+        showDialogError(usersStatus, "Inserisci la nuova password.");
+        return;
+    }
+    updateUsers("passwd", userAccount.value, {password: userPassword.value});
+});
+$("#delete-user").addEventListener("click", async () => {
+    const username = userAccount.value;
+    if (await confirmAction("Elimina utente", `Vuoi eliminare l’account ${username}?`, "Elimina")) {
+        updateUsers("delete", username);
+    }
+});
 $("#add-record").addEventListener("click", () => {
     profileSearch.value = "";
     const row = addRecord();
@@ -1406,10 +1738,14 @@ localOnly.addEventListener("change", () => {
     updateTileLayer();
 });
 map.on("zoomend", showMapControls);
-map.getContainer().addEventListener("contextmenu", event => {
+mapContainer.addEventListener("contextmenu", event => {
     if (event.target.closest(".leaflet-control, .leaflet-popup")) return;
     event.preventDefault();
-    const clickedPoint = map.mouseEventToLatLng(event);
+    setCoordinatePicking(false);
+    showCoordinates(map.mouseEventToLatLng(event));
+});
+
+function coordinateControls(clickedPoint, updatePopup) {
     const point = map.wrapLatLng(clickedPoint);
     const coordinates = `${point.lat.toFixed(6)}, ${point.lng.toFixed(6)}`;
 
@@ -1426,11 +1762,6 @@ map.getContainer().addEventListener("contextmenu", event => {
     feedback.setAttribute("role", "status");
     content.append(field, copy, feedback);
 
-    const popup = L.popup({className: "map-coordinates-popup"})
-        .setLatLng(clickedPoint)
-        .setContent(content)
-        .openOn(map);
-    copy.focus({preventScroll: true});
     copy.addEventListener("click", async () => {
         try {
             await navigator.clipboard.writeText(coordinates);
@@ -1440,9 +1771,17 @@ map.getContainer().addEventListener("contextmenu", event => {
             field.select();
             feedback.textContent = "Usa il comando Copia del browser o della tastiera.";
         }
-        popup.update();
+        updatePopup();
     });
-});
+    return content;
+}
+
+function showCoordinates(clickedPoint) {
+    const popup = L.popup({className: "map-coordinates-popup"}).setLatLng(clickedPoint);
+    const content = coordinateControls(clickedPoint, () => popup.update());
+    popup.setContent(content).openOn(map);
+    content.querySelector("button").focus({preventScroll: true});
+}
 restoreMap.addEventListener("click", () => {
     const view = savedView();
     if (view) map.setView(view.center, view.zoom, {animate: false});
@@ -1801,6 +2140,7 @@ function fixedWaypoint(id, name, icon, color) {
     function focus() {
         toggle.checked = true;
         marker.addTo(map);
+        revealMap();
         map.setView(marker.getLatLng(), Math.max(map.getZoom(), 14));
         marker.openPopup();
     }
@@ -1853,7 +2193,10 @@ function showGpx(file, {segments, waypoints}) {
             .addTo(layer);
     }
     layer.addTo(map);
-    const zoom = () => map.fitBounds(layer.getBounds(), {maxZoom: 15, padding: [24, 24]});
+    const zoom = () => {
+        revealMap();
+        map.fitBounds(layer.getBounds(), {maxZoom: 15, padding: [24, 24]});
+    };
     const item = element("li");
     const label = element("label", file.name);
     const toggle = element("input");
@@ -1899,6 +2242,7 @@ $("#gpx-file").addEventListener("change", async event => {
 async function initialize() {
     try {
         const data = await request("/api/bootstrap");
+        showAccountPermissions(data);
         symbols = data.icons;
         configuredFrequency = data.configuredFrequency;
         for (const control of document.querySelectorAll("[data-icon]")) {
@@ -1915,7 +2259,8 @@ async function initialize() {
         configureLogColumns(data.logHeaders);
         refresh();
     } catch (error) {
-        showReceiverStatus(undefined, error.message);
+        status.textContent = "Connessione al server persa";
+        receiverStatusDetail.textContent = error.message;
         window.setTimeout(initialize, 2000);
     }
 }

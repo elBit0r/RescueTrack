@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Accedi · RescueTrack</title>
+  <link rel="icon" href="/rescuetrack.png">
+  <link rel="stylesheet" href="/console.css">
+  <script defer src="/login.js"></script>
+</head>
+<body class="login-page">
+  <form id="login-form" method="post">
+    <h1><img src="/rescuetrack.png" alt="" width="24" height="24"> RescueTrack</h1>
+    <label class="stacked-field">Nome utente
+      <input id="login-username" name="username" autocomplete="username" required autofocus>
+    </label>
+    <label class="stacked-field">Password
+      <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+    </label>
+    <button class="primary" type="submit">Accedi</button>
+    <p id="login-error" role="alert"></p>
+  </form>
+</body>
+</html>

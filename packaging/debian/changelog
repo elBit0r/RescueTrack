@@ -1,3 +1,9 @@
+rescuetrack (0.2.6-2) UNRELEASED; urgency=medium
+
+  * Add touch-friendly map, radio list and communication log views for phones.
+
+ -- victor <victor@unirc.eu>  Tue, 08 Dec 2026 16:48:51 +0100
+
 rescuetrack (0.2.6-1) UNRELEASED; urgency=medium
 
   * Recover unfinished DMR captures and checkpoint processed logs.
