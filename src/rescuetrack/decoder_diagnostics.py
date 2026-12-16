@@ -5,6 +5,7 @@ import re
 from time import monotonic
 from typing import BinaryIO, Callable
 
+from .dmr_gps import HyteraGps, received_near_fix
 from .dmr_sms import ShortDataSms
 from .dmr_voice import VoiceCalls
 from .models import Communication
@@ -37,6 +38,7 @@ class DsdNeoDiagnostics:
         self.report_limit = report_limit
         self.sms = ShortDataSms()
         self.voice = VoiceCalls()
+        self.hytera_gps = HyteraGps(log_timezone)
 
     def poll(self, notify: Callable[[Communication], None]) -> None:
         while True:
@@ -51,6 +53,8 @@ class DsdNeoDiagnostics:
             if ("Failed to open rtlsdr device" in line
                     or ("RTL device index" in line and "out of range" in line)):
                 self.rtl_open_failed = True
+            if event := self.hytera_gps.feed(line, self.sync_time):
+                notify(event)
             if match := SYNC.match(line):
                 if line[match.end():].strip().lower() == "no sync":
                     self.sync_time = self.sync_received = None
@@ -103,14 +107,8 @@ class DsdNeoDiagnostics:
             sync = datetime.strptime(self.sync_time, "%H:%M:%S").time()
         except ValueError:
             return
-        local_fix = fix.astimezone(self.log_timezone)
-        received = datetime.combine(local_fix.date(), sync, self.log_timezone)
-        # A fix just before midnight can be transmitted just after midnight.
-        if received - local_fix < -timedelta(hours=12):
-            received += timedelta(days=1)
-        elif received - local_fix > timedelta(hours=12):
-            received -= timedelta(days=1)
-        key = received.astimezone(UTC), int(source), (Decimal(latitude), Decimal(longitude))
+        received = received_near_fix(fix, sync, self.log_timezone)
+        key = received, int(source), (Decimal(latitude), Decimal(longitude))
         self.locn_reports.setdefault(key, set()).add(fix)
         if self.report_limit is not None and len(self.locn_reports) > self.report_limit:
             del self.locn_reports[next(iter(self.locn_reports))]

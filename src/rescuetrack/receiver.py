@@ -53,13 +53,13 @@ def _drain(stream: BinaryIO, adapter: DecoderAdapter, output: Path, *,
            record: PositionSink | None = None,
            pending: dict[int, tuple[int, Communication]] | None = None,
            reconcile: Callable[[Communication], None] | None = None,
-           sms_points: dict[int, list[Position]] | None = None,
+           diagnostic_points: dict[int, list[Position]] | None = None,
            repair_tracks: bool = False,
            live: bool = False) -> None:
     tracks: dict[int, list[Position]] = defaultdict(list)
     waypoints: dict[int, list[Position]] = defaultdict(list)
-    if sms_points:
-        waypoints.update(sms_points)
+    if diagnostic_points:
+        waypoints.update(diagnostic_points)
     rejected = 0
     ready = {}
     if pending and classify:
@@ -160,12 +160,12 @@ def _drain(stream: BinaryIO, adapter: DecoderAdapter, output: Path, *,
 
 def import_log(path: Path, adapter: DecoderAdapter, output: Path, *,
                classify_locn: bool = True, record: PositionSink | None = None,
-               recover_sms: Callable[[Communication], None] | None = None,
+               recover_diagnostic: Callable[[Communication], None] | None = None,
                reconcile: Callable[[Communication], None] | None = None) -> None:
     with ExitStack() as stack:
         stream = stack.enter_context(path.open("rb"))
         classify = None
-        sms_points = defaultdict(list)
+        diagnostic_points = defaultdict(list)
         diagnostic = path.with_name("decoder.log")
         if classify_locn and path.name == "positions.tsv" and diagnostic.is_file():
             started_at_file = path.with_name("capture-started-at")
@@ -183,15 +183,15 @@ def import_log(path: Path, adapter: DecoderAdapter, output: Path, *,
             )
 
             def replay(event):
-                if event.kind == "SMS" and event.position is not None:
-                    sms_points[event.radio_id].append(event.position)
-                    if recover_sms:
-                        recover_sms(event)
+                if event.waypoint and event.position is not None:
+                    diagnostic_points[event.radio_id].append(event.position)
+                    if recover_diagnostic:
+                        recover_diagnostic(event)
 
             reader.poll(replay)
             classify = reader.enrich
         _drain(stream, adapter, output, final=True, classify=classify, record=record,
-               sms_points=sms_points, repair_tracks=classify is not None, reconcile=reconcile)
+               diagnostic_points=diagnostic_points, repair_tracks=classify is not None, reconcile=reconcile)
 
 
 def _stop(process: subprocess.Popen) -> None:
@@ -326,7 +326,7 @@ def listen(config: Config, adapter: DecoderAdapter, *,
             if changed and on_recovered:
                 on_recovered(event)
 
-        def replay_sms(event: Communication) -> None:
+        def replay_diagnostic(event: Communication) -> None:
             if journal.record_point(event) and on_recovered:
                 on_recovered(event)
 
@@ -343,7 +343,7 @@ def listen(config: Config, adapter: DecoderAdapter, *,
                 import_log(old_log, adapter, config.gpx_dir,
                            classify_locn=old_log.with_name("locn-waypoints").is_file(),
                            record=partial(recover, old_log) if old_log in offsets else None,
-                           recover_sms=replay_sms if old_log in offsets else None,
+                           recover_diagnostic=replay_diagnostic if old_log in offsets else None,
                            reconcile=reconcile if old_log in offsets else None)
                 if local_capture and capture_files(old_log) == files:
                     if old_log in offsets:
@@ -399,18 +399,21 @@ def listen(config: Config, adapter: DecoderAdapter, *,
             if event.kind == "SMS":
                 logging.info("SMS DMR %s [%s]: %s", event.radio_id,
                              event.received_at_utc.isoformat(), event.data)
-                if event.position:
-                    try:
-                        archive_waypoints(config.gpx_dir, [event.position])
-                    except GPX_RADIO_ERRORS as error:
-                        message = f"Radio {event.radio_id}: {error}"
-                        if notify:
-                            notify(ReceiverEvent("gpx_error", message))
-                        else:
-                            logging.error("%s", message)
+            if event.waypoint and event.position:
+                # GPS from decoder diagnostics has no row in positions.tsv.
+                if event.kind == "GPS" and journal is not None:
+                    journal.record_point(event)
+                try:
+                    archive_waypoints(config.gpx_dir, [event.position])
+                except GPX_RADIO_ERRORS as error:
+                    message = f"Radio {event.radio_id}: {error}"
+                    if notify:
+                        notify(ReceiverEvent("gpx_error", message))
                     else:
-                        if notify:
-                            notify(ReceiverEvent("gpx_saved"))
+                        logging.error("%s", message)
+                else:
+                    if notify:
+                        notify(ReceiverEvent("gpx_saved"))
             if notify:
                 notify(event)
 

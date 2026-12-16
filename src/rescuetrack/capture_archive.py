@@ -11,6 +11,7 @@ from .recordings import WAV_DIRECTORY
 
 
 CHECKPOINT = "recovered-v1.json"
+DECODER_REPORT_VERSION = 2
 
 
 def capture_files(positions: Path) -> dict:
@@ -34,6 +35,9 @@ def recovered(positions: Path, files: dict, gpx_directory: str) -> bool:
         return False
     if not isinstance(checkpoint, dict) or checkpoint.pop("gpx_directory", None) != gpx_directory:
         return False
+    version = checkpoint.pop("decoder_report_version", 1)
+    if "decoder.log" in files and version != DECODER_REPORT_VERSION:
+        return False
     if "decoder.log" not in files:
         # The diagnostic log may already have expired after consolidation.
         checkpoint.pop("decoder.log", None)
@@ -46,7 +50,8 @@ def mark_recovered(positions: Path, files: dict, gpx_directory: str) -> None:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=positions.parent,
                                          prefix=".recovered-", delete=False) as stream:
             temporary = Path(stream.name)
-            json.dump({**files, "gpx_directory": gpx_directory}, stream)
+            json.dump({**files, "gpx_directory": gpx_directory,
+                       "decoder_report_version": DECODER_REPORT_VERSION}, stream)
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, positions.with_name(CHECKPOINT))

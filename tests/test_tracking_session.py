@@ -19,6 +19,68 @@ from rescuetrack.tracking import Operator
 
 
 class TrackingSessionTests(unittest.TestCase):
+    def test_saves_hytera_udp_gps_without_a_positions_log_row(self):
+        fix = b"A095442161226S4512.0000W00719.8000"
+        packet = bytearray(80)
+        packet[3:7] = b"tt\x08\xc0"
+        packet[8:10] = b"\0\x38"
+        packet[15:18] = (20100).to_bytes(3, "big")
+        packet[26:26 + len(fix)] = fix
+        packet[67] = 3
+
+        def packet_log(stamp, source):
+            return (
+                f"{stamp} Sync: +DMR [slot1] slot2 | Color Code=15 | DATA\n"
+                f" Slot 1 Data Header - Indiv - Confirmed Delivery - Response Requested - "
+                f"Source: {source} Target: 1\n"
+                "  SAP 03 [UDP Comp] - FINAL 1 (FINAL) - BLOCKS 05 - PAD 08 - S 0 - NS 5 - FSN 8\n"
+                f"{stamp} Sync: +DMR [slot1] slot2 | Color Code=15 | R34C\n"
+                " Src Port Idx: 116 (Manufacturer Specific); Dst Port Idx: 116 (Manufacturer Specific); "
+                "Unknown Decode Format;\n"
+                " Slot 1 - Multi Block PDU Message\n"
+                + "".join(f"  {packet[index:index + 12].hex().upper()}\n"
+                          for index in range(0, len(packet), 12))
+            )
+
+        diagnostic = (packet_log("09:54:43", 20100) + packet_log("09:54:45", 20100)
+                      + packet_log("09:54:46", 20101))
+
+        class SimulatedDecoder(DsdNeoAdapter):
+            def command(self, config, position_log):
+                return [sys.executable, "-c",
+                        "import sys, time; print(sys.argv[1], flush=True); time.sleep(5)",
+                        "Starting RTL async read...\n" + diagnostic]
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            session = TrackingSession(root / ACTIVE_NAME)
+            config = Config(root / "raw", root / "gpx")
+            stop = Event()
+            events = []
+
+            def notify(event):
+                if getattr(event, "kind", None) == "GPS":
+                    events.append(event)
+                    stop.set()
+
+            with session.connect() as database:
+                listen(config, SimulatedDecoder(), stop=stop, notify=notify, journal=CaptureJournal(database))
+            self.assertEqual([event.radio_id for event in events], [20100, 20100])
+            self.assertEqual(events[0].position.received_at_utc.isoformat(), "2026-12-16T09:54:43+00:00")
+            point, = session.events()
+            self.assertTrue(point.waypoint)
+            self.assertEqual(point.position.gps_time_utc.isoformat(), "2026-12-16T09:54:42+00:00")
+
+            positions, = config.raw_dir.glob("capture-*/positions.tsv")
+            self.assertEqual(positions.stat().st_size, 0)
+            imported = root / "imported"
+            import_log(positions, DsdNeoAdapter(), imported)
+            for directory in (config.gpx_dir, imported):
+                gpx = ET.parse(directory / "20100" / "20100.gpx")
+                waypoint, = gpx.findall("{*}wpt")
+                self.assertEqual(waypoint.findtext("{*}time"), "2026-12-16T09:54:42Z")
+                self.assertEqual(waypoint.attrib, {"lat": "-45.2000000", "lon": "-7.3300000"})
+
     def test_replays_sms_waypoint_after_midnight_without_duplicates(self):
         class IdleDecoder(DsdNeoAdapter):
             def command(self, config, position_log):

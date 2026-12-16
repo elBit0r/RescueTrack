@@ -1,3 +1,16 @@
+rescuetrack (0.2.9-1) UNRELEASED; urgency=medium
+
+  * Document direct and repeater GPS reception tests with Hytera radios.
+
+ -- victor <victor@unirc.eu>  Wed, 16 Dec 2026 11:24:16 +0100
+
+rescuetrack (0.2.8-1) UNRELEASED; urgency=medium
+
+  * Save Hytera HP785G GPS reports received over compressed UDP as waypoints.
+  * Recover those waypoints from retained decoder logs and deduplicate retries.
+
+ -- victor <victor@unirc.eu>  Wed, 16 Dec 2026 11:12:42 +0100
+
 rescuetrack (0.2.7-1) UNRELEASED; urgency=medium
 
   * Save PTT GPS fixes as waypoints in addition to the track, and show

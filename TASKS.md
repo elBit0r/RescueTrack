@@ -52,6 +52,5 @@ La prova nel browser ha usato un TOML temporaneo, un decoder simulato, un GPX si
 ### 4. Prove radio
 
 - [x] Verificare registrazione, riproduzione ed export di chiamate DMR con una RTL-SDR reale. Il 5 dicembre 2026, con una RTL-SDR Blog V4 e DSD-neo 2.13.0 su 169,800 MHz, sono stati registrati quattro WAV dalla radio 20300, gruppo 1954, slot 1, color code 1. In Chromium ogni pulsante **Play** ha avviato il WAV della propria riga. I quattro WAV nello ZIP erano in ordine cronologico, identici agli originali e collegati alle rispettive righe del CSV. Dopo **STOP**, DSD-neo ha rilasciato la chiavetta.
-- [x] Verificata la ricezione delle posizioni GPS via ripetitore.
-- [ ] Annotare frequenza di uscita, color code, slot e modalità di invio della prova via ripetitore. Verificare separatamente l’invio periodico.
+- [x] Verificato con apparati reali che il ripetitore inoltra i dati GPS inviati automaticamente dalle radio.
 - [ ] Ripetere i flussi operativi nel browser con decoder reale e confrontare ID e coordinate con SDRTrunk. Controllare il GPX prodotto. Con un solo ricevitore, ripetere la trasmissione a radio ferma dopo aver cambiato decoder.
