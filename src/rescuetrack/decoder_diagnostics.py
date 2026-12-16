@@ -1,5 +1,5 @@
 from dataclasses import replace
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, datetime, time, timedelta, tzinfo
 from decimal import Decimal
 import re
 from time import monotonic
@@ -21,7 +21,8 @@ ANSI_COLOR = re.compile(r"\x1b\[[0-9;]*m")
 
 class DsdNeoDiagnostics:
     def __init__(self, stream: BinaryIO, report_limit: int | None = 256, *,
-                 started_at: datetime | None = None, log_modified_at: datetime | None = None):
+                 started_at: datetime | None = None, log_modified_at: datetime | None = None,
+                 log_timezone: tzinfo = UTC):
         self.stream = stream
         self.ready = False
         self.rtl_open_failed = False
@@ -30,6 +31,7 @@ class DsdNeoDiagnostics:
         self.last_sync_at = None
         self.started_at = started_at
         self.log_modified_at = log_modified_at
+        self.log_timezone = log_timezone
         self.previous_sync = None
         self.locn_reports = {}
         self.report_limit = report_limit
@@ -101,13 +103,14 @@ class DsdNeoDiagnostics:
             sync = datetime.strptime(self.sync_time, "%H:%M:%S").time()
         except ValueError:
             return
-        received = datetime.combine(fix.date(), sync, UTC)
+        local_fix = fix.astimezone(self.log_timezone)
+        received = datetime.combine(local_fix.date(), sync, self.log_timezone)
         # A fix just before midnight can be transmitted just after midnight.
-        if received - fix < -timedelta(hours=12):
+        if received - local_fix < -timedelta(hours=12):
             received += timedelta(days=1)
-        elif received - fix > timedelta(hours=12):
+        elif received - local_fix > timedelta(hours=12):
             received -= timedelta(days=1)
-        key = received, int(source), (Decimal(latitude), Decimal(longitude))
+        key = received.astimezone(UTC), int(source), (Decimal(latitude), Decimal(longitude))
         self.locn_reports.setdefault(key, set()).add(fix)
         if self.report_limit is not None and len(self.locn_reports) > self.report_limit:
             del self.locn_reports[next(iter(self.locn_reports))]

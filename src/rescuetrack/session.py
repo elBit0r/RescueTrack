@@ -333,6 +333,19 @@ class TrackingSession:
         with self.connect() as database:
             return load_communications(database, limit=limit)
 
+    def radio_activity(self):
+        with self.connect() as database:
+            return dict(database.execute("""
+                SELECT radio, MAX(received)
+                FROM (
+                    SELECT radio, received FROM points
+                    UNION ALL
+                    SELECT radio, received FROM communications
+                )
+                WHERE radio > 0
+                GROUP BY radio
+            """))
+
     def append_communication(self, event):
         with self.connect() as database:
             row = database.execute(INSERT_COMMUNICATION, communication_values(event))

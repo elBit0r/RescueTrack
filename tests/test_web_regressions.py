@@ -1,6 +1,7 @@
 from base64 import b64decode
 from csv import DictReader
 from dataclasses import replace
+from datetime import timedelta
 from io import StringIO
 import json
 from wave import open as open_wave
@@ -85,6 +86,26 @@ class WebRegressionTests(TestCase):
         self.assertEqual(filtered["sms"], {newest: 123456, oldest: 123456})
         self.assertNotIn(newest.encode(), self.console.export_log(("",) * 4))
 
+    def test_radio_activity_uses_reception_time_and_the_full_session(self):
+        fix = DsdNeoAdapter().decode("20261201\t201002\t123456\t45.13\t7.33\t0\t50")
+        received = fix.position.received_at_utc
+        gps_time = received - timedelta(minutes=5)
+        fix = replace(fix, position=replace(fix.position, gps_time_utc=gps_time))
+        with self.session.connect() as database:
+            self.session.append(database, fix)
+
+        call_time = received + timedelta(minutes=1)
+        self.console.notify(Communication(91, call_time, "Voce", "Chiamata"))
+        for _ in range(self.console.log.maxlen):
+            self.console.notify(Communication(None, None, "GPS", "Nessuna posizione"))
+
+        state = self.console.snapshot(None, ("", "", "SMS", ""))
+        radios = {radio["id"]: radio for radio in state["radios"]}
+        self.assertEqual(radios[123456]["latestTime"], gps_time.isoformat())
+        self.assertEqual(radios[123456]["activityTime"], received.isoformat())
+        self.assertEqual(radios[91]["activityTime"], call_time.isoformat())
+        self.assertIsNone(radios[91]["latestTime"])
+
     def test_session_zip_includes_gps_and_sms_outside_the_visible_log(self):
         older_sms = Communication(123456, None, "SMS", "Messaggio privo di coordinate")
         self.console.notify(older_sms)
@@ -94,10 +115,14 @@ class WebRegressionTests(TestCase):
 
         row = "20261201\t201002\t123456\t45.13\t7.33\t0\t50"
         first = DsdNeoAdapter().decode(row)
-        second = replace(DsdNeoAdapter().decode(row.replace("123456", "123457")), waypoint=True)
+        second = replace(DsdNeoAdapter().decode("2026/12/01\t20:10:02\t123457\t45.13\t7.33\t0\t50"),
+                         waypoint=True)
         with self.session.connect() as database:
             self.session.append(database, first)
             self.session.append(database, second)
+        state = self.console.snapshot(None, ("",) * 4)
+        self.assertEqual({radio["id"]: radio["waypoints"][0]["origin"] for radio in state["radios"]},
+                         {123456: "ptt", 123457: "data"})
 
         destination = self.session.path.with_name("sessione.zip")
         self.console.change_session(destination=destination)
@@ -105,7 +130,7 @@ class WebRegressionTests(TestCase):
         with ZipFile(destination) as archive:
             roots = [ET.fromstring(archive.read(f"gpx/radio-{radio}.gpx")) for radio in (123456, 123457)]
             self.assertEqual(sum(len(root.findall(tag("trk"))) for root in roots), 2)
-            self.assertEqual(sum(len(root.findall(tag("wpt"))) for root in roots), 1)
+            self.assertEqual([len(root.findall(tag("wpt"))) for root in roots], [1, 1])
             rows = list(DictReader(StringIO(archive.read("comunicazioni.csv").decode("utf-8-sig"))))
             self.assertEqual([row["Dati"] for row in rows if row["Tipo"] == "SMS"], [older_sms.data])
             self.assertEqual([row["Latitudine"] for row in rows if row["Tipo"] == "GPS"], ["45.13", "45.13"])

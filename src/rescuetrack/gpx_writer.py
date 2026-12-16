@@ -45,6 +45,7 @@ def archive(directory: Path, positions: Iterable[Position]) -> tuple[int, int]:
         for radio_id, group in grouped.items():
             path, root, segment, copy_legacy = _load_archive(directory, radio_id)
             seen = {_point_key(point): point for point in segment}
+            waypoint_keys = {_waypoint_key(point) for point in root.findall(tag("wpt"))}
             changed = False
             for position in group:
                 # GPX 1.1 uses -180 for the antimeridian and excludes +180.
@@ -67,6 +68,8 @@ def archive(directory: Path, positions: Iterable[Position]) -> tuple[int, int]:
                     if extensions is None:
                         extensions = ET.SubElement(point, tag("extensions"))
                     ET.SubElement(extensions, EMBEDDED_GPS)
+                    changed = True
+                if position.embedded_gps and _insert_waypoint(root, waypoint_keys, _waypoint(position)):
                     changed = True
             if changed:
                 segment[:] = sorted(segment, key=_point_key)
@@ -136,6 +139,19 @@ def _waypoint(position: Position) -> ET.Element:
     return point
 
 
+def _waypoint_key(point: ET.Element):
+    return Decimal(point.attrib["lat"]), Decimal(point.attrib["lon"]), point.findtext(tag("time"))
+
+
+def _insert_waypoint(root: ET.Element, keys: set, point: ET.Element) -> bool:
+    key = _waypoint_key(point)
+    if key in keys:
+        return False
+    root.insert(list(root).index(root.find(tag("trk"))), point)
+    keys.add(key)
+    return True
+
+
 def archive_waypoints(directory: Path, positions: Iterable[Position], *,
                       replace_tracks: Iterable[Position] = ()) -> None:
     grouped = defaultdict(list)
@@ -151,15 +167,10 @@ def archive_waypoints(directory: Path, positions: Iterable[Position], *,
     with file_lock(directory / ".archive.lock"):
         for radio_id, waypoints in grouped.items():
             path, root, segment, copy_legacy = _load_archive(directory, radio_id)
-            keys = {(Decimal(node.get("lat")), Decimal(node.get("lon")), node.findtext(tag("time")))
-                    for node in root.findall(tag("wpt"))}
+            keys = {_waypoint_key(point) for point in root.findall(tag("wpt"))}
             changed = False
             for point in waypoints:
-                # Match normalized coordinate and time values independent of XML indentation.
-                key = (Decimal(point.get("lat")), Decimal(point.get("lon")), point.findtext(tag("time")))
-                if key not in keys:
-                    root.insert(list(root).index(root.find(tag("trk"))), point)
-                    keys.add(key)
+                if _insert_waypoint(root, keys, point):
                     changed = True
             if obsolete[radio_id]:
                 retained = [point for point in segment

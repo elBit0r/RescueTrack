@@ -63,6 +63,13 @@
   <main>
     <aside id="radio-panel" aria-label="Radio e livelli mappa">
       <h2 id="radio-title" data-icon="Radio">Radio e ID catturati</h2>
+      <label id="radio-order-label" for="radio-order">Ordina per
+        <select id="radio-order">
+          <option value="id">ID radio</option>
+          <option value="activity">Ultima attività</option>
+          <option value="position">Ultima posizione</option>
+        </select>
+      </label>
       <ul id="radios"></ul>
       <section id="map-layers" aria-labelledby="layers-title">
         <h2 id="layers-title" data-icon="Waypoint">Tracce GPX e waypoint</h2>

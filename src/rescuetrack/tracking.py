@@ -22,7 +22,7 @@ class Operator:
         if point is None:
             return
         key = point_key(point)
-        if event.waypoint and key not in self.waypoint_keys:
+        if (event.waypoint or point.embedded_gps) and key not in self.waypoint_keys:
             self.waypoint_keys.add(key)
             self.waypoints.append(point)
         if key in self.track_keys:

@@ -383,13 +383,41 @@ function radioPointButton(label, title, position, stamp, marker, layer, reveal, 
     return button;
 }
 
+const radioOrder = $("#radio-order");
+const radioOrderKey = "rescuetrack-radio-order";
+const savedRadioOrder = localStorage.getItem(radioOrderKey);
+if ([...radioOrder.options].some(option => option.value === savedRadioOrder)) {
+    radioOrder.value = savedRadioOrder;
+}
+
+function orderRadios() {
+    const key = radioOrder.value;
+    const entries = [...radios.children];
+    entries.sort((first, second) => {
+        if (key !== "id") {
+            const firstTime = first.dataset[key] ? Date.parse(first.dataset[key]) : -Infinity;
+            const secondTime = second.dataset[key] ? Date.parse(second.dataset[key]) : -Infinity;
+            if (firstTime !== secondTime) return secondTime - firstTime;
+        }
+        return Number(first.dataset.id) - Number(second.dataset.id);
+    });
+    for (const [index, item] of entries.entries()) {
+        if (radios.children[index] !== item) radios.insertBefore(item, radios.children[index]);
+    }
+}
+
+radioOrder.addEventListener("change", () => {
+    localStorage.setItem(radioOrderKey, radioOrder.value);
+    orderRadios();
+});
+
 function showRadios(entries) {
     const openBranches = new Set([...radios.querySelectorAll("details[open]")].map(branch => branch.id));
     const focusedControl = document.activeElement.matches("#radios :is(.row-actions-trigger, .radio-visibility)")
         ? document.activeElement.id : undefined;
     tracks.clearLayers();
     radios.replaceChildren();
-    for (const {id, name, color, icon, notes, track, waypoints, latestTime} of entries) {
+    for (const {id, name, color, icon, notes, track, waypoints, latestTime, activityTime} of entries) {
         const stroke = color || `hsl(${(id * 137) % 360} 70% 48%)`;
         const latest = track.at(-1);
         const title = `${name} · ${id}`;
@@ -448,13 +476,17 @@ function showRadios(entries) {
             waypointBranch.id = `radio-${id}-waypoints`;
             waypointBranch.open = openBranches.has(waypointBranch.id);
             const list = document.createElement("ul");
-            for (const {position, time} of waypoints) {
+            const origins = {ptt: "GPS da PTT", data: "GPS da pacchetto dati", sms: "Posizione da SMS"};
+            for (const {position, time, origin} of waypoints) {
                 const coordinates = position.map(value => `${value}°`).join(", ");
                 const label = `${fixFormat.format(new Date(time))} · ${coordinates}`;
+                const source = origins[origin] ?? "Waypoint";
                 const marker = L.circleMarker(position, {radius: 4, color: stroke, fillOpacity: 0.8});
                 const point = document.createElement("li");
-                point.append(radioPointButton(label, `Waypoint · ${title}`, position, time, marker,
-                                              layer, reveal));
+                const button = radioPointButton(label, `${source} · ${title}`, position, time, marker, layer, reveal);
+                button.title = source;
+                button.setAttribute("aria-label", `${label} · ${source}`);
+                point.append(button);
                 list.append(point);
             }
             waypointBranch.append(element("summary", `Waypoint ricevuti (${waypoints.length})`), list);
@@ -462,6 +494,9 @@ function showRadios(entries) {
         }
         const item = document.createElement("li");
         item.className = "radio-branch";
+        item.dataset.id = id;
+        item.dataset.activity = activityTime ?? "";
+        item.dataset.position = latestTime ?? "";
         const actionTrigger = rowActionsTrigger(`radio-actions-${id}`, title, summary, () => [
             ...(latest ? [downloadLink("Scarica GPX", `/export/gpx/${id}`)] : []),
             ...(canEditCatalog ? [rowAction("Modifica anagrafica ID…",
@@ -472,6 +507,7 @@ function showRadios(entries) {
         item.append(toggle, branch, actionTrigger);
         radios.append(item);
     }
+    orderRadios();
     if (activeRowTrigger && !document.getElementById(activeRowTrigger)) closeRowActions();
     if (focusedControl) document.getElementById(focusedControl)?.focus({preventScroll: true});
     centerInitialTracks();

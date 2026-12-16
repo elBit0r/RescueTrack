@@ -153,8 +153,8 @@ class Console:
             }
             if revision != current:
                 operators = operators_for(self.session.events())
-                sms_radios = set(sms.values()) - {None, 0}
-                for radio in sorted(sms_radios):
+                activity = self.session.radio_activity()
+                for radio in activity:
                     operators.setdefault(radio, Operator())
                 result["radios"] = [
                     {
@@ -164,14 +164,19 @@ class Console:
                         "icon": profiles.get(radio, {}).get("icon", "Radio"),
                         "notes": profiles.get(radio, {}).get("notes", ""),
                         "latestTime": operator.track[-1].track_time.isoformat() if operator.track else None,
+                        "activityTime": activity.get(radio),
                         "track": [coordinates(point) for point in operator.track],
                         "waypoints": [
-                            {"position": coordinates(point), "time": point.track_time.isoformat()}
+                            {
+                                "position": coordinates(point),
+                                "time": point.track_time.isoformat(),
+                                "origin": "sms" if point.sms_text else "ptt" if point.embedded_gps else "data",
+                            }
                             for point in sorted(operator.waypoints, key=lambda point: point.track_time, reverse=True)
                         ],
                     }
                     for radio, operator in operators.items()
-                    if operator.track or radio in sms_radios
+                    if operator.track or radio in activity
                 ]
         return result
 

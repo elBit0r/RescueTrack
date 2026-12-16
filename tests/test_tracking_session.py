@@ -162,12 +162,13 @@ class TrackingSessionTests(unittest.TestCase):
                 restored.update(event)
             self.assertEqual(live.track, [events[1].position, events[0].position])
             self.assertEqual(restored.track, live.track)
+            self.assertEqual(live.waypoints, [event.position for event in events])
             self.assertEqual(restored.waypoints, live.waypoints)
             gpx = ET.parse(config.gpx_dir / "123456" / "123456.gpx")
             track, = gpx.findall(".//{*}trkpt")
             self.assertEqual(track.attrib["lat"], "45.12")
-            waypoint, = gpx.findall("{*}wpt")
-            self.assertEqual(waypoint.findtext("{*}time"), "2026-12-01T20:10:01Z")
+            self.assertCountEqual([point.findtext("{*}time") for point in gpx.findall("{*}wpt")],
+                                  ["2026-12-01T20:10:01Z", "2026-12-01T20:10:03Z"])
 
     def test_recovery_reclassifies_a_committed_locn_in_the_active_session(self):
         class IdleDecoder(DsdNeoAdapter):
@@ -248,7 +249,7 @@ class TrackingSessionTests(unittest.TestCase):
                                                 for event in session.events()), [(False, True), (True, False)])
                         gpx = ET.parse(config.gpx_dir / "123456" / "123456.gpx")
                         self.assertEqual(len(gpx.findall(".//{*}trkpt")), 1)
-                        self.assertEqual(len(gpx.findall("{*}wpt")), 1)
+                        self.assertEqual(len(gpx.findall("{*}wpt")), 2)
 
     def test_multiple_radios_waypoints_and_saved_copy(self):
         adapter = DsdNeoAdapter()
@@ -377,7 +378,7 @@ with session.connect() as database:
             self.assertEqual([event.waypoint for event in session.events()], [False, True])
             gpx = ET.parse(config.gpx_dir / "123456" / "123456.gpx")
             self.assertEqual(len(gpx.findall(".//{*}trkpt")), 1)
-            self.assertEqual(len(gpx.findall(".//{*}wpt")), 1)
+            self.assertEqual(len(gpx.findall(".//{*}wpt")), 2)
             with session.connect() as database:
                 self.assertEqual(CaptureJournal(database).offsets()[position_log], position_log.stat().st_size)
 

@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 from xml.etree import ElementTree as ET
+from zoneinfo import ZoneInfo
 
 from rescuetrack import gpx_writer
 from rescuetrack.decoder_adapter import DsdNeoAdapter
@@ -162,16 +163,34 @@ class ConsoleEventTests(unittest.TestCase):
                 reader = DsdNeoDiagnostics(diagnostic)
                 reader.poll(lambda event: None)
                 archive_waypoints(output, [reader.enrich(DsdNeoAdapter().decode(ROW)).position])
-            self.assertEqual(len(ET.parse(path).findall(tag("wpt"))), 1)
+            self.assertEqual(len(ET.parse(path).findall(tag("wpt"))), 2)
 
             import_log(positions, DsdNeoAdapter(), output)
             repaired = path.read_bytes()
             import_log(positions, DsdNeoAdapter(), output)
             self.assertEqual(path.read_bytes(), repaired)
             root = ET.parse(path)
-            self.assertEqual(len(root.findall(tag("wpt"))), 1)
+            self.assertCountEqual([point.findtext(tag("time")) for point in root.findall(tag("wpt"))],
+                                  ["2026-11-30T20:09:57Z", "2026-11-30T20:10:02Z"])
             track_point, = root.findall(f".//{tag('trkpt')}")
             self.assertEqual(track_point.findtext(tag("time")), "2026-11-30T20:10:02Z")
+
+    def test_import_uses_local_sync_time_to_match_a_utc_locn_fix(self):
+        with TemporaryDirectory() as folder:
+            directory = Path(folder)
+            positions = directory / "positions.tsv"
+            positions.write_text(ROW.replace("2026/11/30\t20:10:00", "2026/12/01\t00:00:02"),
+                                 encoding="ascii")
+            positions.with_name("decoder.log").write_text(
+                "00:00:02 Sync: +DMR slot1 [slot2] | Color Code=15 | R34C\n"
+                " NMEA / LOCN; Source: 123456; 2026/11/30 22:59:58 (45.12°, 7.33°);\n",
+                encoding="utf-8")
+            output = directory / "gpx"
+            import_log(positions, DsdNeoAdapter(ZoneInfo("Europe/Rome")), output)
+            root = ET.parse(output / "123456" / "123456.gpx")
+            point, = root.findall(tag("wpt"))
+            self.assertEqual(point.findtext(tag("time")), "2026-11-30T22:59:58Z")
+            self.assertEqual(root.findall(f".//{tag('trkpt')}"), [])
 
     def test_invalid_fixes_are_visible_but_never_archived(self):
         with TemporaryDirectory() as folder:

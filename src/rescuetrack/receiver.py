@@ -179,6 +179,7 @@ def import_log(path: Path, adapter: DecoderAdapter, output: Path, *,
             reader = DsdNeoDiagnostics(
                 stack.enter_context(diagnostic.open("rb")), report_limit=None, started_at=started_at,
                 log_modified_at=datetime.fromtimestamp(diagnostic.stat().st_mtime, UTC),
+                log_timezone=getattr(adapter, "log_timezone", UTC),
             )
 
             def replay(event):

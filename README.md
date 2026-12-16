@@ -10,7 +10,7 @@ Il server può funzionare su un computer senza ambiente grafico. La console si a
 
 ## Stato del progetto
 
-La versione applicativa corrente è **0.2.6**. Questo README descrive lo stato dei sorgenti, che include le viste per smartphone e l’accesso multiutente con ruoli amministratore e utente. Il pacchetto in preparazione usa la revisione **0.2.6-2**.
+La versione applicativa corrente è **0.2.7** e il pacchetto usa la revisione **0.2.7-1**. La console salva anche il GPS da PTT come waypoint e distingue l’origine dei waypoint nel tooltip e nel popup sulla mappa.
 
 - **Verificato con apparati reali.** Ricezione GPS su canale diretto da una radio Hytera DMR, con confronto dei risultati in SDRTrunk, e ricezione di posizioni GPS via ripetitore. Con una RTL-SDR Blog V4 e DSD-neo 2.13.0 sono stati verificati registrazione, riproduzione ed esportazione di quattro chiamate DMR.
 - **Verificato in ambiente di prova.** Le prove documentate con dati sintetici o decoder simulato coprono il riuso della cartografia offline, il recupero del ricevitore e la scadenza dei WAV. Le schermate di questo README sono state acquisite in Chromium con un profilo temporaneo e dati sintetici.
@@ -29,7 +29,7 @@ Linux è la piattaforma di riferimento. Serve Python 3.11 o successivo. Per gene
 Esegui `./build_deb.sh` su un sistema con Bash, Python 3, `dpkg-deb`, `dpkg-parsechangelog` (pacchetto `dpkg-dev`) e `gzip`. Lo script genera in `build/deb/` un pacchetto `rescuetrack` per Debian 13 AMD64 e uno per Ubuntu 26.04 AMD64. La versione di base e il manutentore provengono dalla prima voce di `packaging/debian/changelog`. Quando aggiorni la versione applicativa, aggiungi nel changelog una voce con la nuova versione e la revisione Debian. Scegli il file della tua distribuzione.
 
 ```bash
-sudo apt install ./build/deb/rescuetrack_0.2.6-2~ubuntu26.04.1_amd64.deb
+sudo apt install ./build/deb/rescuetrack_0.2.7-1~ubuntu26.04.1_amd64.deb
 ```
 
 ### Build su Raspberry Pi OS
@@ -42,8 +42,8 @@ Esempio per Raspberry Pi OS 13 ARM64:
 
 ```bash
 ./build_raspbian.sh utente@raspberrypi.local
-scp build/deb/rescuetrack_0.2.6-2~rpi13u1_arm64.deb utente@raspberrypi.local:
-ssh -t utente@raspberrypi.local 'sudo apt install ./rescuetrack_0.2.6-2~rpi13u1_arm64.deb'
+scp build/deb/rescuetrack_0.2.7-1~rpi13u1_arm64.deb utente@raspberrypi.local:
+ssh -t utente@raspberrypi.local 'sudo apt install ./rescuetrack_0.2.7-1~rpi13u1_arm64.deb'
 ```
 
 ### Avvio manuale personale
@@ -189,6 +189,8 @@ Se un’altra scheda modifica lo stesso catalogo mentre lo stai editando, il sal
 ### Mappe online e offline
 
 La mappa usa Leaflet incluso nell'applicazione. Le tracce e i waypoint si formano dagli eventi della sessione. Il popup del marker mostra latitudine e longitudine in gradi decimali. Il popup e l’elenco radio mostrano anche ora locale e anzianità dell’ultima posizione. L’anzianità si aggiorna anche mentre l’acquisizione è ferma. Le posizioni, le tracce e i waypoint rimangono in memoria quando si cambia provider.
+
+Nel pannello **Radio e ID catturati**, **Ordina per** propone **ID radio** (ordine numerico crescente), **Ultima attività** (ricezione più recente, comprese chiamate e SMS senza GPS) e **Ultima posizione** (posizione più recente, con le radio senza coordinate in fondo). A parità di orario vale l’ordine per ID. Il browser ricorda la scelta.
 Fai clic destro su un punto qualsiasi della mappa e premi **Copia coordinate**. Il browser copia latitudine e longitudine in gradi decimali, per esempio `45.070100, 7.682100`. Se il browser blocca l’accesso agli appunti, puoi copiare manualmente il testo selezionato.
 
 In **Radio e ID catturati**, usa la spunta accanto a una radio per mostrare o nascondere insieme l’ultima posizione, la traccia e i waypoint sulla mappa. La scelta vale fino al ricaricamento della pagina e riguarda solo la mappa. Espandi una radio per inquadrare l’ultima posizione, scaricare il GPX o aprire il ramo **Waypoint ricevuti**. Il ramo mostra data, ora locale e coordinate di ogni waypoint, dal più recente. Selezionare l’ultima posizione o un waypoint rende visibile la radio, centra la mappa e apre il popup. I rami aperti restano espansi quando arrivano nuovi dati.
@@ -219,7 +221,7 @@ La tabella delle comunicazioni mostra anche i rapporti senza coordinate utilizza
 
 **Menu → Log del decoder** mostra gli ultimi 64 KiB dell’acquisizione in corso o dell’ultima disponibile. La vista si aggiorna mentre è aperta. I log diagnostici completi si trovano nei file `decoder.log` sul server.
 
-Il GPS ricevuto in un pacchetto dati NMEA/LOCN, come quello del tasto dedicato, crea un waypoint. Più pacchetti con lo stesso ID radio, ora GPS e coordinate danno un solo waypoint. Sulla mappa e nel GPX esportato dalla sessione, la traccia di ogni radio collega le posizioni PTT e i waypoint in ordine cronologico. Posizioni con la stessa ora e le stesse coordinate contano una volta nella traccia. Nell’archivio GPX automatico, i rapporti LOCN sono salvati come waypoint e il GPS incorporato nella voce come punti traccia. Il riconoscimento dei pacchetti LOCN usa il log diagnostico della stessa acquisizione. La console mostra anche gli SMS DMR Short Data UTF-16LE riconosciuti e crea un waypoint se il testo contiene una coppia di coordinate valida e univoca.
+Il GPS incorporato nella voce durante il PTT e i rapporti NMEA/LOCN, automatici o inviati con il tasto dedicato, sono salvati come waypoint nell’archivio GPX e nelle esportazioni. Il GPS da PTT resta anche nella traccia dell’archivio. Nella console, il tooltip della riga e il popup sulla mappa mostrano l’origine del waypoint. Gli invii automatici e quelli da tasto dedicato condividono la dicitura **GPS da pacchetto dati**, perché il formato ricevuto è lo stesso. Più rapporti con lo stesso ID radio, orario del punto e coordinate danno un solo waypoint. Sulla mappa e nel GPX esportato dalla sessione, la traccia collega tutte le posizioni in ordine cronologico. Il riconoscimento dei rapporti LOCN usa il log diagnostico della stessa acquisizione. La console mostra anche gli SMS DMR Short Data UTF-16LE riconosciuti e crea un waypoint se il testo contiene una coppia di coordinate valida e univoca.
 
 Durante l'ascolto, un possibile LOCN resta in attesa del riscontro nel log diagnostico. Alla chiusura, le posizioni rimaste senza riscontro vengono salvate in traccia. Rileggendo i log, RescueTrack corregge anche i rapporti LOCN già salvati in traccia e conserva i punti vocali coincidenti riconosciuti nella stessa acquisizione o in un’altra acquisizione.
 
