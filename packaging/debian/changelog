@@ -1,3 +1,11 @@
+rescuetrack (0.2.7-1) UNRELEASED; urgency=medium
+
+  * Save PTT GPS fixes as waypoints in addition to the track, and show
+    waypoint origins in the web console.
+  * Match GPS data reports when importing logs recorded in a local time zone.
+
+ -- victor <victor@unirc.eu>  Wed, 16 Dec 2026 10:24:17 +0100
+
 rescuetrack (0.2.6-2) UNRELEASED; urgency=medium
 
   * Add touch-friendly map, radio list and communication log views for phones.
