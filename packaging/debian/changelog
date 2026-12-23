@@ -1,3 +1,12 @@
+rescuetrack (0.2.9-2) UNRELEASED; urgency=medium
+
+  * Install udev for USB access and libxcb1 for the DSD-neo AppImage on
+    AMD64 and ARM64.
+  * Build Raspberry Pi OS packages for either supported ARM architecture
+    without requiring a native build host.
+
+ -- victor <victor@unirc.eu>  Wed, 23 Dec 2026 15:56:06 +0100
+
 rescuetrack (0.2.9-1) UNRELEASED; urgency=medium
 
   * Document direct and repeater GPS reception tests with Hytera radios.

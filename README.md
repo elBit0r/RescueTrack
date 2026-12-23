@@ -10,7 +10,7 @@ Il server può funzionare su un computer senza ambiente grafico. La console si a
 
 ## Stato del progetto
 
-La versione applicativa corrente è **0.2.9** e il pacchetto usa la revisione **0.2.9-1**. La console salva come waypoint anche i rapporti GPS su UDP compresso della Hytera HP785G.
+La versione applicativa corrente è **0.2.9** e il pacchetto usa la revisione **0.2.9-2**. La console salva come waypoint anche i rapporti GPS su UDP compresso della Hytera HP785G.
 
 - **Verificato con apparati reali.** Le prove di ricezione GPS con radio Hytera **PD765G** e **HP785G** hanno incluso l’ascolto su canale diretto e via ripetitore. Nella prova via ripetitore, RescueTrack 0.2.8 ha salvato i waypoint GPS automatici di due PD765G e due HP785G. Su canale diretto i risultati sono stati confrontati con SDRTrunk. Con una RTL-SDR Blog V4 e DSD-neo 2.13.0 sono stati verificati anche registrazione, riproduzione ed esportazione di quattro chiamate DMR.
 - **Verificato in ambiente di prova.** Le prove documentate con dati sintetici o decoder simulato coprono il riuso della cartografia offline, il recupero del ricevitore e la scadenza dei WAV. Le schermate di questo README sono state acquisite in Chromium con un profilo temporaneo e dati sintetici.
@@ -29,21 +29,21 @@ Linux è la piattaforma di riferimento. Serve Python 3.11 o successivo. Per gene
 Esegui `./build_deb.sh` su un sistema con Bash, Python 3, `dpkg-deb`, `dpkg-parsechangelog` (pacchetto `dpkg-dev`) e `gzip`. Lo script genera in `build/deb/` un pacchetto `rescuetrack` per Debian 13 AMD64 e uno per Ubuntu 26.04 AMD64. La versione di base e il manutentore provengono dalla prima voce di `packaging/debian/changelog`. Quando aggiorni la versione applicativa, aggiungi nel changelog una voce con la nuova versione e la revisione Debian. Scegli il file della tua distribuzione.
 
 ```bash
-sudo apt install ./build/deb/rescuetrack_0.2.9-1~ubuntu26.04.1_amd64.deb
+sudo apt install ./build/deb/rescuetrack_0.2.9-2~ubuntu26.04.1_amd64.deb
 ```
 
 ### Build su Raspberry Pi OS
 
 `./build_raspbian.sh utente@host [directory-di-output]` invia i sorgenti via SSH a una Raspberry Pi con Raspberry Pi OS 12 o 13, esegue la build sulla Pi e copia il `.deb` nella directory locale `build/deb/` se non ne indichi un’altra. Indica sempre la destinazione SSH. Sulla Pi servono Bash, Python 3, `tar`, `dpkg`, `dpkg-dev` e `gzip`. La build usa una directory temporanea e non richiede `sudo`. Per usare un file di configurazione SSH specifico, imposta `RESCUETRACK_SSH_CONFIG`.
 
-La build per Raspberry Pi usa l’architettura della macchina remota (`arm64` o `armhf`). Su ARM64 il setup può scaricare DSD-neo. Su ARMHF serve un eseguibile locale compatibile. Da una copia dei sorgenti già sulla Pi puoi eseguire `./build_deb.sh --raspbian`.
+La build per Raspberry Pi usa l’architettura della macchina remota (`arm64` o `armhf`). Su ARM64 il setup può scaricare DSD-neo. Su ARMHF serve un eseguibile locale compatibile. Da una copia dei sorgenti già sulla Pi puoi eseguire `./build_deb.sh --raspbian`. Su un altro host puoi generare lo stesso pacchetto con `./build_deb.sh --raspbian-target 13 arm64`, scegliendo `12` o `13` e `arm64` o `armhf`.
 
 Esempio per Raspberry Pi OS 13 ARM64:
 
 ```bash
 ./build_raspbian.sh utente@raspberrypi.local
-scp build/deb/rescuetrack_0.2.9-1~rpi13u1_arm64.deb utente@raspberrypi.local:
-ssh -t utente@raspberrypi.local 'sudo apt install ./rescuetrack_0.2.9-1~rpi13u1_arm64.deb'
+scp build/deb/rescuetrack_0.2.9-2~rpi13u1_arm64.deb utente@raspberrypi.local:
+ssh -t utente@raspberrypi.local 'sudo apt install ./rescuetrack_0.2.9-2~rpi13u1_arm64.deb'
 ```
 
 ### Avvio manuale personale
@@ -121,7 +121,7 @@ sudo -u _rescuetrack rescuetrack --config /var/lib/rescuetrack/config.toml
 
 Il servizio usa l’account dedicato `_rescuetrack`. Al primo avvio genera il TOML in `/var/lib/rescuetrack/` se manca. Sessioni, GPX, mappe offline e cataloghi del servizio sono in `/var/lib/rescuetrack/data/`. Per cambiarne bind o porta riesegui il setup di sistema. Per reimpostare una password dal terminale usa `sudo -u _rescuetrack rescuetrack --config /var/lib/rescuetrack/config.toml users passwd NOME`. Per leggere stato e log usa `systemctl status rescuetrack.service` e `journalctl -u rescuetrack.service`.
 
-Alla prima installazione il pacchetto indica di eseguire `sudo rescuetrack --setup`. APT installa `librtlsdr0` con le regole udev, e il pacchetto aggiunge l’account `_rescuetrack` al gruppo `plugdev`. Su Ubuntu `librtlsdr0` è nel repository Universe. Se la chiavetta era già collegata, scollegala e ricollegala per applicare le regole. Se il servizio era già attivo durante l’aggiornamento, riavvialo con `sudo systemctl restart rescuetrack.service` quando puoi interrompere l’ascolto.
+Alla prima installazione il pacchetto indica di eseguire `sudo rescuetrack --setup`. APT installa `udev` e `librtlsdr0` con le regole USB. Su AMD64 e ARM64 installa anche `libxcb1`, richiesta dall’AppImage di DSD-neo. Il pacchetto aggiunge l’account `_rescuetrack` al gruppo `plugdev`. Su Ubuntu `librtlsdr0` è nel repository Universe. Se la chiavetta era già collegata, scollegala e ricollegala per applicare le regole. Se il servizio era già attivo durante l’aggiornamento, riavvialo con `sudo systemctl restart rescuetrack.service` quando puoi interrompere l’ascolto.
 
 Il watchdog di systemd riavvia il servizio se il ciclo del server web smette di inviare notifiche per 30 secondi. Il server continua a inviarle durante il recupero del decoder. Per monitorare anche lo stato del ricevitore, interroga `GET /healthz` via HTTPS con le credenziali della console, se configurate. La risposta JSON contiene `ok` e `receiver`. Restituisce HTTP 200 quando il ricevitore è in ascolto (`active`) o a riposo (`stopped`) e HTTP 503 durante avvio, recupero, arresto in corso o errore.
 

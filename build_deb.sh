@@ -3,6 +3,7 @@ set -euo pipefail
 
 revisions=('~deb13u1' '~ubuntu26.04.1')
 architecture=amd64
+raspbian_version=
 if [[ ${1:-} == --raspbian ]]; then
     shift
     . /etc/os-release
@@ -13,11 +14,24 @@ if [[ ${1:-} == --raspbian ]]; then
         printf 'Serve Raspberry Pi OS 12 o 13 su arm64 o armhf.\n' >&2
         exit 1
     fi
-    revisions=("~rpi${VERSION_ID}u1")
+    raspbian_version=$VERSION_ID
+elif [[ ${1:-} == --raspbian-target ]]; then
+    raspbian_version=${2:-}
+    architecture=${3:-}
+    if [[ ( $raspbian_version != 12 && $raspbian_version != 13 ) ||
+          ( $architecture != arm64 && $architecture != armhf ) ]]; then
+        printf 'Uso: %s --raspbian-target {12|13} {arm64|armhf} [directory-di-output]\n' "$0" >&2
+        exit 1
+    fi
+    shift 3
+fi
+
+if [[ -n $raspbian_version ]]; then
+    revisions=("~rpi${raspbian_version}u1")
 fi
 
 if (( $# > 1 )) || [[ ${1:-} == -* ]]; then
-    printf 'Uso: %s [--raspbian] [directory-di-output]\n' "$0" >&2
+    printf 'Uso: %s [--raspbian | --raspbian-target {12|13} {arm64|armhf}] [directory-di-output]\n' "$0" >&2
     exit 2
 fi
 
@@ -43,6 +57,10 @@ fi
 work_dir=$(mktemp -d -- "$output_dir/.build.XXXXXXXX")
 trap 'rm -rf -- "$work_dir"' EXIT
 package=rescuetrack
+depends='python3 (>= 3.11), ca-certificates, openssl, tzdata, adduser, passwd, init-system-helpers, util-linux, librtlsdr0, udev'
+if [[ $architecture == amd64 || $architecture == arm64 ]]; then
+    depends+=', libxcb1'
+fi
 stage="$work_dir/$package"
 app_dir="$stage/usr/lib/python3/dist-packages/rescuetrack"
 doc_dir="$stage/usr/share/doc/$package"
@@ -79,7 +97,7 @@ Priority: optional
 Architecture: $architecture
 Maintainer: $maintainer
 Installed-Size: $installed_size
-Depends: python3 (>= 3.11), ca-certificates, openssl, tzdata, adduser, passwd, init-system-helpers, util-linux, librtlsdr0
+Depends: $depends
 Conflicts: rescuetrack-nox11
 Replaces: rescuetrack-nox11
 Description: DMR radio position tracking and GPX maps
