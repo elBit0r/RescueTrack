@@ -1,3 +1,10 @@
+rescuetrack (0.2.10-1) UNRELEASED; urgency=medium
+
+  * Show Hytera replies to position requests as live waypoints when the
+    NMEA/LOCN report has no GPS fix time. Use the reception time.
+
+ -- victor <victor@unirc.eu>  Wed, 23 Dec 2026 16:40:47 +0100
+
 rescuetrack (0.2.9-2) UNRELEASED; urgency=medium
 
   * Install udev for USB access and libxcb1 for the DSD-neo AppImage on

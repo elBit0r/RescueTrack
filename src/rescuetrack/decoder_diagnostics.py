@@ -13,7 +13,7 @@ from .models import Communication
 
 SYNC = re.compile(r"^(\d{2}:\d{2}:\d{2}) Sync:")
 LOCN = re.compile(
-    r"^\s*NMEA / LOCN; Source: (\d{1,8}); (\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}) "
+    r"^\s*NMEA / LOCN; Source: (\d{1,8}); (?:(\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}) )?"
     r"\(([+-]?\d+\.\d+)°, ([+-]?\d+\.\d+)°\);\s*$"
 )
 RF_PEAK = re.compile(r"^WARNING: RF Level (\w+) peak ([+-]?\d+(?:\.\d+)?) dBFS\b")
@@ -85,15 +85,18 @@ class DsdNeoDiagnostics:
         except ValueError:
             return None
         reference = self.previous_sync or self.started_at or self.log_modified_at or datetime.now(UTC)
-        stamp = datetime.combine(reference.date(), clock, UTC)
+        local_date = reference.astimezone(self.log_timezone).date()
         if self.previous_sync:
-            if stamp < reference - timedelta(hours=12):
-                stamp += timedelta(days=1)
+            earliest = reference - timedelta(hours=12)
         elif self.started_at:
-            if stamp < reference.replace(microsecond=0):
-                stamp += timedelta(days=1)
-        elif stamp > reference + timedelta(hours=12):
-            stamp -= timedelta(days=1)
+            earliest = reference.replace(microsecond=0)
+        else:
+            earliest = None
+        stamp = datetime.combine(local_date, clock, self.log_timezone).astimezone(UTC)
+        if earliest is not None and stamp < earliest:
+            stamp = datetime.combine(local_date + timedelta(days=1), clock, self.log_timezone).astimezone(UTC)
+        elif earliest is None and stamp > reference + timedelta(hours=12):
+            stamp = datetime.combine(local_date - timedelta(days=1), clock, self.log_timezone).astimezone(UTC)
         if self.started_at or self.log_modified_at:
             self.previous_sync = stamp
         return stamp
@@ -102,14 +105,21 @@ class DsdNeoDiagnostics:
         if self.sync_time is None:
             return
         source, fix_time, latitude, longitude = match.groups()
-        try:
-            fix = datetime.strptime(fix_time, "%Y/%m/%d %H:%M:%S").replace(tzinfo=UTC)
-            sync = datetime.strptime(self.sync_time, "%H:%M:%S").time()
-        except ValueError:
+        fix = None
+        received = self.sync_received
+        if fix_time is not None:
+            try:
+                fix = datetime.strptime(fix_time, "%Y/%m/%d %H:%M:%S").replace(tzinfo=UTC)
+                sync = time.fromisoformat(self.sync_time)
+            except ValueError:
+                return
+            received = received_near_fix(fix, sync, self.log_timezone)
+        if received is None:
             return
-        received = received_near_fix(fix, sync, self.log_timezone)
         key = received, int(source), (Decimal(latitude), Decimal(longitude))
-        self.locn_reports.setdefault(key, set()).add(fix)
+        fixes = self.locn_reports.setdefault(key, set())
+        if fix is not None:
+            fixes.add(fix)
         if self.report_limit is not None and len(self.locn_reports) > self.report_limit:
             del self.locn_reports[next(iter(self.locn_reports))]
 
@@ -123,7 +133,8 @@ class DsdNeoDiagnostics:
         if not self.is_locn_candidate(event):
             return event
         key = event.received_at_utc, event.radio_id, event.coordinates
-        if fixes := self.locn_reports.get(key):
+        fixes = self.locn_reports.get(key)
+        if fixes is not None:
             fix = next(iter(fixes)) if len(fixes) == 1 else None
             # Repeated packets for the same LOCN fix share one waypoint.
             return replace(event, waypoint=True, gps_time_utc=fix,

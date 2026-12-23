@@ -175,6 +175,34 @@ class ConsoleEventTests(unittest.TestCase):
             track_point, = root.findall(f".//{tag('trkpt')}")
             self.assertEqual(track_point.findtext(tag("time")), "2026-11-30T20:10:02Z")
 
+    def test_locn_without_fix_time_is_published_during_capture(self):
+        zone = ZoneInfo("Europe/Rome")
+        started = datetime(2026, 11, 30, 22, 59, 58, tzinfo=UTC)
+        adapter = DsdNeoAdapter(zone)
+        row = ROW.replace("2026/11/30\t20:10:00", "2026/12/01\t00:00:02")
+        diagnostics = DsdNeoDiagnostics(BytesIO((
+            "23:59:59 Sync: +DMR MS/DM MODE/MONO\n"
+            "00:00:02 Sync: +DMR MS/DM MODE/MONO\n"
+            " NMEA / LOCN; Source: 123456; (45.12°, 7.33°);\n"
+        ).encode()), started_at=started, log_timezone=zone)
+        diagnostics.poll(lambda event: None)
+        with TemporaryDirectory() as folder:
+            output = Path(folder)
+            reports = []
+            pending = {}
+            _drain(BytesIO(row.encode("ascii")), adapter, output, final=False,
+                   notify=reports.append, classify=diagnostics.enrich, pending=pending)
+            report, = [event for event in reports if isinstance(event, Communication)]
+            self.assertEqual(pending, {})
+            self.assertTrue(report.waypoint)
+            self.assertIsNone(report.gps_time_utc)
+            self.assertIsNone(report.position.gps_time_utc)
+            self.assertFalse(diagnostics.enrich(adapter.decode(row.replace("00123456", "00123457"))).waypoint)
+            root = ET.parse(output / "123456" / "123456.gpx")
+            waypoint, = root.findall(tag("wpt"))
+            self.assertEqual(waypoint.findtext(tag("time")), "2026-11-30T23:00:02Z")
+            self.assertEqual(root.findall(f".//{tag('trkpt')}"), [])
+
     def test_import_uses_local_sync_time_to_match_a_utc_locn_fix(self):
         with TemporaryDirectory() as folder:
             directory = Path(folder)

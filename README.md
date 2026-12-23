@@ -10,7 +10,7 @@ Il server può funzionare su un computer senza ambiente grafico. La console si a
 
 ## Stato del progetto
 
-La versione applicativa corrente è **0.2.9** e il pacchetto usa la revisione **0.2.9-2**. La console salva come waypoint anche i rapporti GPS su UDP compresso della Hytera HP785G.
+La versione applicativa corrente è **0.2.10** e il pacchetto usa la revisione **0.2.10-1**. La console salva come waypoint anche i rapporti GPS su UDP compresso della Hytera HP785G.
 
 - **Verificato con apparati reali.** Le prove di ricezione GPS con radio Hytera **PD765G** e **HP785G** hanno incluso l’ascolto su canale diretto e via ripetitore. Nella prova via ripetitore, RescueTrack 0.2.8 ha salvato i waypoint GPS automatici di due PD765G e due HP785G. Su canale diretto i risultati sono stati confrontati con SDRTrunk. Con una RTL-SDR Blog V4 e DSD-neo 2.13.0 sono stati verificati anche registrazione, riproduzione ed esportazione di quattro chiamate DMR.
 - **Verificato in ambiente di prova.** Le prove documentate con dati sintetici o decoder simulato coprono il riuso della cartografia offline, il recupero del ricevitore e la scadenza dei WAV. Le schermate di questo README sono state acquisite in Chromium con un profilo temporaneo e dati sintetici.
@@ -29,7 +29,7 @@ Linux è la piattaforma di riferimento. Serve Python 3.11 o successivo. Per gene
 Esegui `./build_deb.sh` su un sistema con Bash, Python 3, `dpkg-deb`, `dpkg-parsechangelog` (pacchetto `dpkg-dev`) e `gzip`. Lo script genera in `build/deb/` un pacchetto `rescuetrack` per Debian 13 AMD64 e uno per Ubuntu 26.04 AMD64. La versione di base e il manutentore provengono dalla prima voce di `packaging/debian/changelog`. Quando aggiorni la versione applicativa, aggiungi nel changelog una voce con la nuova versione e la revisione Debian. Scegli il file della tua distribuzione.
 
 ```bash
-sudo apt install ./build/deb/rescuetrack_0.2.9-2~ubuntu26.04.1_amd64.deb
+sudo apt install ./build/deb/rescuetrack_0.2.10-1~ubuntu26.04.1_amd64.deb
 ```
 
 ### Build su Raspberry Pi OS
@@ -42,8 +42,8 @@ Esempio per Raspberry Pi OS 13 ARM64:
 
 ```bash
 ./build_raspbian.sh utente@raspberrypi.local
-scp build/deb/rescuetrack_0.2.9-2~rpi13u1_arm64.deb utente@raspberrypi.local:
-ssh -t utente@raspberrypi.local 'sudo apt install ./rescuetrack_0.2.9-2~rpi13u1_arm64.deb'
+scp build/deb/rescuetrack_0.2.10-1~rpi13u1_arm64.deb utente@raspberrypi.local:
+ssh -t utente@raspberrypi.local 'sudo apt install ./rescuetrack_0.2.10-1~rpi13u1_arm64.deb'
 ```
 
 ### Avvio manuale personale
@@ -221,7 +221,7 @@ La tabella delle comunicazioni mostra anche i rapporti senza coordinate utilizza
 
 **Menu → Log del decoder** mostra gli ultimi 64 KiB dell’acquisizione in corso o dell’ultima disponibile. La vista si aggiorna mentre è aperta. I log diagnostici completi si trovano nei file `decoder.log` sul server.
 
-Il GPS incorporato nella voce durante il PTT e i rapporti GPS dei pacchetti dati sono salvati come waypoint nell’archivio GPX e nelle esportazioni. Sono supportati i rapporti NMEA/LOCN e il formato Hytera su UDP compresso verificato con la HP785G. Il GPS da PTT resta anche nella traccia dell’archivio. Nella console, il tooltip della riga e il popup sulla mappa mostrano l’origine del waypoint. Gli invii automatici e quelli da tasto dedicato condividono la dicitura **GPS da pacchetto dati**, perché il formato ricevuto è lo stesso. Più rapporti con lo stesso ID radio, orario del punto e coordinate danno un solo waypoint. Sulla mappa e nel GPX esportato dalla sessione, la traccia collega tutte le posizioni in ordine cronologico. Il riconoscimento dei rapporti dati usa il log diagnostico della stessa acquisizione. La console mostra anche gli SMS DMR Short Data UTF-16LE riconosciuti e crea un waypoint se il testo contiene una coppia di coordinate valida e univoca.
+Il GPS incorporato nella voce durante il PTT e i rapporti GPS dei pacchetti dati sono salvati come waypoint nell’archivio GPX e nelle esportazioni. Sono supportati i rapporti NMEA/LOCN e il formato Hytera su UDP compresso verificato con la HP785G. Le risposte Hytera alle richieste di posizione ricevute come NMEA/LOCN senza ora del fix compaiono sulla mappa durante l’ascolto. Questi waypoint usano l’ora di ricezione e il campo **Ora GPS** resta vuoto. Il GPS da PTT resta anche nella traccia dell’archivio. Nella console, il tooltip della riga e il popup sulla mappa mostrano l’origine del waypoint. Gli invii automatici e quelli da tasto dedicato condividono la dicitura **GPS da pacchetto dati**, perché il formato ricevuto è lo stesso. Più rapporti con lo stesso ID radio, orario del punto e coordinate danno un solo waypoint. Sulla mappa e nel GPX esportato dalla sessione, la traccia collega tutte le posizioni in ordine cronologico. Il riconoscimento dei rapporti dati usa il log diagnostico della stessa acquisizione. La console mostra anche gli SMS DMR Short Data UTF-16LE riconosciuti e crea un waypoint se il testo contiene una coppia di coordinate valida e univoca.
 
 Durante l'ascolto, un possibile LOCN resta in attesa del riscontro nel log diagnostico. Alla chiusura, le posizioni rimaste senza riscontro vengono salvate in traccia. Rileggendo i log, RescueTrack corregge anche i rapporti LOCN già salvati in traccia e conserva i punti vocali coincidenti riconosciuti nella stessa acquisizione o in un’altra acquisizione.
 
